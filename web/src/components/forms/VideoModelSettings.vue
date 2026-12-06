@@ -4,9 +4,10 @@ const resolution = defineModel('resolution')
 const lora = defineModel('lora')
 const strength = defineModel('strength')
 const sampler = defineModel('sampler')
+const videoVae = defineModel('videoVae')
 defineProps({ resolutions: Array, groupOptions: Array, group: String, loraOptions: Array,
   recommended: String, currentLora: Object, strengthRange: Array, samplerChoosable: Boolean,
-  samplers: Array, effectiveSampler: String })
+  samplers: Array, effectiveSampler: String, videoVaes: Array, solVaeReady: Boolean })
 const emit = defineEmits(['pick-group'])
 </script>
 <template>
@@ -86,6 +87,20 @@ const emit = defineEmits(['pick-group'])
           >{{ s }}<template v-if="s === currentLora.models.sampler"> (default)</template></button>
         </div>
       </div>
+      <div v-if="videoVaes?.length" class="sampler">
+        <span class="section-label">Video VAE</span>
+        <div class="chips">
+          <button
+            v-for="v in videoVaes"
+            :key="v.id"
+            type="button"
+            class="chip"
+            :class="{ on: (videoVae || 'standard') === v.id }"
+            :aria-pressed="(videoVae || 'standard') === v.id"
+            @click="videoVae = v.id"
+          >{{ v.label }}<template v-if="v.id === 'sol' && !solVaeReady"> (download)</template></button>
+        </div>
+      </div>
       <dl v-if="currentLora" class="models">
         <div><dt>Base</dt><dd class="mono" :title="currentLora.models.unet">{{ shortModel(currentLora.models.unet) }}</dd></div>
         <div v-if="currentLora.models.lora"><dt>LoRA</dt><dd class="mono" :title="currentLora.models.lora">{{ shortModel(currentLora.models.lora) }} × {{ strength.toFixed(2) }}</dd></div>
@@ -94,6 +109,10 @@ const emit = defineEmits(['pick-group'])
           <dd class="mono">{{ effectiveSampler }} · {{ currentLora.steps }} steps · shift {{ currentLora.models.shift_video }}/{{ currentLora.models.shift_audio }}</dd>
         </div>
         <div v-if="currentLora.models.attention"><dt>Attn</dt><dd class="mono">{{ currentLora.models.attention }}</dd></div>
+        <div v-if="videoVaes?.length">
+          <dt>VAE</dt>
+          <dd class="mono" :title="videoVaes.find((v) => v.id === (videoVae || 'standard'))?.file">{{ shortModel(videoVaes.find((v) => v.id === (videoVae || 'standard'))?.file || currentLora.models.vae) }}</dd>
+        </div>
       </dl>
     </div>
 

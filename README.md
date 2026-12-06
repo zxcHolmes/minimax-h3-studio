@@ -17,7 +17,7 @@ A self-hosted web studio for [MiniMax-H3](https://huggingface.co/Comfy-Org/MiniM
 - H3 video output is pixel-identical to the official ComfyUI example workflows with the same settings.
 - Deploy the Docker image locally or over SSH, then download the models you use from the Studio sidebar.
 
-On an RTX 4090 a 5-second clip with sound takes about 30–45 s at 544p and 65–70 s at 768p.
+On an RTX 4090 (with Sol-H3 Fast VAE and NVENC), a 5-second clip with sound takes about 16–31 s at 544p and 31–58 s at 768p (down to ~14 s / ~28 s when re-rolling a seed on a cached prompt); a 15-second clip with the recommended 4-step sparse LoRA takes about 49 s at 544p and 106 s at 768p.
 
 ![MiniMax-H3 Studio: the generation form on the left, matching generation history on the right](doc/screenshots/overview.webp)
 
@@ -114,6 +114,7 @@ Submitting a job with a missing model returns HTTP 409 with a link to Models. On
 |---|---|---|---|
 | `qwen3vl_32b_minimax_h3_nvfp4_awq` (text encoder) | `text_encoders` | Comfy-Org/MiniMax-H3 | 15.7 GB |
 | `minimax_h3_video_vae_int8_convrot`, `minimax_h3_audio_vae_fp32` | `vae` | Comfy-Org/MiniMax-H3 | 3.4 GB |
+| `minimax_h3_sol_vae_int8_convrot` (optional Sol-H3 Fast Video VAE) | `vae` | Comfy-Org/MiniMax-H3 | 1.99 GB |
 | `minimax_h3_fl2va_pruned_int8_convrot` (text / image to video) | `diffusion_models` | Comfy-Org/MiniMax-H3 | 21 GB |
 | `minimax_h3_ref2va_pruned_int8_convrot` (reference, Pika) | `diffusion_models` | Comfy-Org/MiniMax-H3 | 21 GB |
 | Pika H3 Flex LoRAs (fl2va, ref2va) | `loras` | Pika-Labs/Pika-H3-Flex | 2 GB each |
@@ -182,38 +183,59 @@ Finished jobs appear in the matching task-type history: videos play inline, song
 
 ![Two job cards: the same prompt with FastH3 V2 at 768p (71 s) and 544p (39 s)](doc/screenshots/cards.webp)
 
-Models come in three groups. **MiniMax-H3 + LoRA** runs the fl2va base model with larryvrh's turbo LoRA for text and image modes. The recommended **sparse** choice adds the same training-free Sol-Attn sparse attention as Pika's sparse choices (described below), which halved sampling with comparable quality:
+Models come in three groups. All warm timings below were measured on a single RTX 4090 (24 GB) in Docker with CUDA 12.8, `comfy_kitchen` CUDA INT8 linear + `comfy_kitchen_int8` attention, Sol-H3 Fast Video VAE (`minimax_h3_sol_vae_int8_convrot`), and `h264_nvenc` MP4 encoding.
 
-| LoRA | Mode | Steps | Resolutions | 5 s clip on a 4090 |
-|---|---|---|---|---|
-| larryvrh v4 4-step · sparse (recommended) | text / image | 4 | 544p, 768p | ~22 s / ~38 s (sampling 14 s / 26 s) |
-| larryvrh v4 4-step | text / image | 4 | 544p, 768p | ~31 s / ~67 s |
+**MiniMax-H3 + LoRA** runs the fl2va base model with larryvrh's 4-step turbo LoRA for text and image modes. The recommended **sparse** choice adds training-free Sol-Attn sparse attention (`tau=1.3`):
+
+| LoRA | Mode | Steps | 5 s · 544p | 5 s · 768p | 15 s · 544p | 15 s · 768p |
+|---|---|---:|---:|---:|---:|---:|
+| larryvrh v4 4-step · sparse (recommended) | text / image | 4 | ~16 s (sampling 12 s; ~14 s cached) | ~31 s (sampling 24 s; ~28 s cached) | ~49 s (sampling 41 s) | ~106 s (sampling 93 s) |
+| larryvrh v4 4-step · dense | text / image | 4 | ~21 s (sampling 17 s) | ~44 s (sampling 38 s) | — | — |
 
 The lightx2v turbo LoRAs were removed on 2026-10-31.
 
-**FastVideo FastH3** runs FastVideo's distilled 8-step checkpoints, which replace the base model and take no LoRA. They use the settings of the ComfyUI FastH3 templates, including comfy_kitchen attention with Video Sparse Attention (keep 10%):
+**FastVideo FastH3** runs FastVideo's distilled 8-step checkpoints, which replace the base model and take no LoRA. They use the settings of the ComfyUI FastH3 templates, including `comfy_kitchen` attention with Video Sparse Attention (keep 10%):
 
-| Model | Mode | Sampler | Shift | 5 s clip on a 4090 |
-|---|---|---|---|---|
-| FastH3 V2 8-step | text / image | res_multistep | 10/3 | ~39 s (544p) / ~71 s (768p) |
-| FastH3 OmniRef 8-step | reference | euler | 12/3 | ~41 s (544p) / ~67 s (768p) |
+| Model | Mode | Sampler | Shift | 5 s · 544p | 5 s · 768p | 15 s · 544p | 15 s · 768p |
+|---|---|---|---|---:|---:|---:|---:|
+| FastH3 V2 8-step | text / image | res_multistep | 10/3 | ~31 s (sampling 27 s) | ~56 s (sampling 50 s) | ~97 s (sampling 90 s) | ~226 s (sampling 213 s) |
+| FastH3 OmniRef 8-step | reference (0 refs) | euler | 12/3 | ~31 s (sampling 27 s) | ~51 s (sampling 44 s) | — | — |
 
 **Pika H3 Flex** puts Pika's Comfy-format BF16 LoRAs (`Pika-Labs/Pika-H3-Flex`, `comfy/loras/`) on the official fl2va and ref2va bases, one for text / image modes and one for reference mode. It samples like Comfy-Org's `video_pika_h3_flex_*` templates: the `lcm` sampler (fresh noise every step) over six fixed sigmas `1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0` (Pika's knots 1000/750/500/250/100/40/0 at shift 12; audio shift 3), so the sampler and steps cannot be changed. Pika trains for 480p / 768p; 544p works as well.
 
-| Choice | Mode | 544p | 768p |
-|---|---|---|---|
-| Pika H3 Flex 6-step · sparse (recommended) | text / image, 5 s | ~25 s (sampling 17 s) | ~45 s (sampling 34 s) |
-| Pika H3 Flex 6-step · sparse (recommended) | reference, 10.8 s, one image + guide audio | ~54 s (sampling 39 s) | ~108 s (sampling 84 s) |
-| Pika H3 Flex 6-step · sparse, dense 1st step | text / image, 5 s | | ~50 s (sampling 38 s) |
-| Pika H3 Flex 6-step · sparse, dense 1st step | reference, the same 10.8 s shot | ~59 s (sampling 43 s) | |
-| Pika H3 Flex 6-step · dense | text / image, 5 s | | ~81 s (sampling 69 s) |
-| Pika H3 Flex 6-step · dense | reference, the same 10.8 s shot | ~95 s (sampling 79 s) | |
+| Choice | Mode | 5 s · 544p | 5 s · 768p | 15 s · 544p | 15 s · 768p |
+|---|---|---:|---:|---:|---:|
+| Pika H3 Flex 6-step · sparse (recommended) | text / image | ~21 s (sampling 16 s) | ~38 s (sampling 32 s) | ~62 s (sampling 54 s) | ~159 s (sampling 146 s) |
+| Pika H3 Flex 6-step · sparse, dense 1st step | text / image | — | ~42 s (sampling 36 s) | — | — |
+| Pika H3 Flex 6-step · dense | text / image | — | ~58 s (sampling 52 s) | — | — |
 
-All Pika choices use lcm over the six fixed sigmas at shift 12/3. Sparse attention saves the most at 768p: its gain grows with the sequence length, and 544p sequences are about half as long. Measured on a 4090 on 2026-10-31.
+### Video speed optimizations (RTX 4090 benchmarks)
 
-Dense Pika is slower than FastH3 although it takes fewer steps, because FastH3 uses Video Sparse Attention (VSA). VSA needs the coarse attention branch FastH3 learned in training, so it cannot run on the official bases. The **sparse** choices use the training-free Sol-Attn method of the same ComfyUI node instead. That node is ComfyUI's built-in `BlockSparseAttention` (`comfy_extras/nodes_sparse_attention.py`), not a custom node; the engine switches the model to `comfy kitchen attention` and selects `sol-attn`. Its kernels come from comfy_kitchen (`ck.sol_attn`), so the sparse choices, like VSA, need a comfy_kitchen build whose CUDA ops load on your GPU (see [Docker build](#docker-deployment)); otherwise the node reports "no compiled sol_attn kernel for this GPU". Settings: tau 1.3 (about 10% of key blocks computed exactly), with text, reference and audio rows kept exact. The recommended one runs all six steps sparse and halves sampling; the other keeps the first step dense (start 0.2) for about 4 s more. On the two test shots, picture quality, subject identity and motion held up in both; the shots diverge from the dense ones, as any change to attention makes them do. Pika was not trained for sparse attention; the dense choice reproduces Pika's templates.
+Studio stacks five orthogonal speedups on top of the int8 checkpoints:
 
-Reference mode used to offer the lightx2v ref2v 4-step LoRAs on the ref2va base; they smeared fast motion (swinging sleeves, blades) into streaks even at 6–8 steps, so they were removed in favour of OmniRef. Pika's ref2va LoRA, on the same base, kept the fast sword dance that broke them free of streaks. FastH3 needs a comfy_kitchen build whose CUDA kernels match the driver (the cu13 wheel fails on CUDA 12.8 drivers; rebuild it from source with `COMFY_CUDA_ARCHS` set). With torch older than cu130, stock ComfyUI disables comfy_kitchen's CUDA backend in `comfy/quant_ops.py` even when it works; keeping it enabled (only disable it when its ops fail to load) made every model 17–48% faster on the 4090, the timings above. Keep `--enable-triton-backend` as well. Switching between groups swaps the resident base model, which takes about a second plus the first-use load from disk.
+1. **`comfy_kitchen` CUDA INT8 linear & INT8 attention**: All video choices—including dense LoRA choices—use `comfy_kitchen`'s CUDA CUTLASS INT8 linear ops and `comfy_kitchen_int8` attention (replacing the slower `sageattention` fallback on dense paths). This cuts dense 5 s 768p generation from ~67 s to ~44 s (`larryvrh v4`) and from ~81 s to ~58 s (`Pika H3 Flex`).
+2. **Sol-H3 Fast Video VAE (`video_vae=sol`)**: Download **Sol-H3 Fast Video VAE** (`minimax_h3_sol_vae_int8_convrot.safetensors`, 1.99 GB) from **Models → Video** to switch from the 36-layer causal decoder to ComfyUI's native 24-layer non-causal ViT3D decoder while keeping the full causal encoder. Decoding speeds up by ~2.5× with no OOM even at 15 s 768p.
+3. **In-memory encoding cache**: Studio keeps an 8-entry CPU LRU cache of encoded conditioning keyed by prompt, dimensions, duration, VAE, and SHA-256 hashes of uploaded inputs. Re-rolling a seed or switching LoRA/sampler on the same inputs drops `encoding` to `0.0 s` (saving ~2.3 s on T2V and ~32 s on 768p reference-video jobs).
+4. **Ref2VA reference video resolution (`ref_video_resolution`)**: Scaling `<Video k>` to `544p` (960×544 area) or `384p` (672×384 area) while keeping the generated output at `768p` shrinks the reference token prefix and accelerates Ref2VA sampling by up to 2.9×.
+5. **Hardware `h264_nvenc` MP4 encoding**: Video and RelayVSR exports encode with NVENC (`preset=p4`, `cq=19`, `movflags=+faststart`) and automatically fall back to `libx264` (`veryfast`, `crf=18`) if NVENC is unavailable.
+
+| Optimization comparison (RTX 4090, warm) | Encoding | Sampling | Decoding | Saving | Total |
+|---|---:|---:|---:|---:|---:|
+| **5 s 768p** `larryvrh-v4-sparse` · Standard VAE | 2.4 s | 25.9 s | 6.6 s | 1.4 s | **36.3 s** |
+| **5 s 768p** `larryvrh-v4-sparse` · **Sol-H3 Fast VAE** | 2.3 s | 24.3 s | **2.7 s** | 1.2 s | **30.5 s** |
+| **5 s 768p** `larryvrh-v4-sparse` · **Sol-H3 Fast VAE + Cache hit** | **0.0 s** | 24.3 s | **2.7 s** | 1.2 s | **28.2 s** |
+| **15 s 768p** `larryvrh-v4-sparse` · Standard VAE (NVENC) | 2.1 s | 93.3 s | 18.7 s | 3.2 s | **117.3 s** |
+| **15 s 768p** `larryvrh-v4-sparse` · **Sol-H3 Fast VAE (NVENC)** | 2.3 s | 93.0 s | **7.5 s** | 3.4 s | **106.2 s** |
+| **5 s 768p Ref2VA** (`pika-flex-ref2va-sparse-all`, 1× 5 s 768p ref video) · `match` | 31.8 s | 160.8 s | 2.7 s | 1.4 s | **197.4 s** |
+| **5 s 768p Ref2VA** (same shot) · `match` + **Cache hit** | **0.0 s** | 153.2 s | 2.7 s | 0.9 s | **156.8 s** |
+| **5 s 768p Ref2VA** (same shot) · **`ref_video_resolution=544p`** | **16.4 s** | **83.4 s** | 2.7 s | 1.2 s | **103.7 s** |
+| **5 s 768p Ref2VA** (same shot) · **`ref_video_resolution=384p`** | **9.1 s** | **54.3 s** | 2.7 s | 1.4 s | **67.5 s** |
+| **15 s RelayVSR 2×** (NVENC) · `544×960 → 1088×1920` (1080p) | — | 4.6 s | 6.6 s | 4.9 s | **17.1 s** (`65.8 s` w/ 544p gen) |
+| **15 s RelayVSR 2×** (NVENC) · `768×1344 → 1536×2688` | — | 5.6 s | 13.0 s | 10.5 s | **30.9 s** (`137.1 s` w/ 768p gen) |
+
+Dense Pika is slower than FastH3 although it takes fewer steps, because FastH3 uses Video Sparse Attention (VSA). VSA needs the coarse attention branch FastH3 learned in training, so it cannot run on the official bases. The **sparse** choices use the training-free Sol-Attn method of the same ComfyUI node instead. That node is ComfyUI's built-in `BlockSparseAttention` (`comfy_extras/nodes_sparse_attention.py`), not a custom node; the engine switches the model to `comfy kitchen attention` and selects `sol-attn`. Its kernels come from comfy_kitchen (`ck.sol_attn`), so the sparse choices, like VSA, need a comfy_kitchen build whose CUDA ops load on your GPU (see [Docker build](#docker-deployment)); otherwise the node reports "no compiled sol_attn kernel for this GPU". Settings: tau 1.3 (about 10% of key blocks computed exactly), with text, reference and audio rows kept exact. The recommended one runs all steps sparse and roughly halves sampling at 768p; the `dense 1st step` Pika choice keeps the first step dense (`start_percent=0.2`) for about 4 s more. On test shots, picture quality, subject identity and motion held up in both; the shots diverge from the dense ones, as any change to attention makes them do. Pika was not trained for sparse attention; the dense choice reproduces Pika's templates.
+
+Reference mode used to offer the lightx2v ref2v 4-step LoRAs on the ref2va base; they smeared fast motion (swinging sleeves, blades) into streaks even at 6–8 steps, so they were removed in favour of OmniRef. Pika's ref2va LoRA, on the same base, kept the fast sword dance that broke them free of streaks. FastH3 needs a comfy_kitchen build whose CUDA kernels match the driver (the cu13 wheel fails on CUDA 12.8 drivers; rebuild it from source with `COMFY_CUDA_ARCHS` set). With torch older than cu130, stock ComfyUI disables comfy_kitchen's CUDA backend in `comfy/quant_ops.py` even when it works; keeping it enabled (only disable it when its ops fail to load) and ensuring `libcublasLt.so` is on the dynamic linker path keeps INT8 CUTLASS linear and sparse attention kernels active on the 4090. Keep `--enable-triton-backend` as well. Switching between groups swaps the resident base model, which takes about a second plus the first-use load from disk.
 
 **MOSS-Image pictures** use MOSS-Image with the settings of the ComfyUI template: 25 steps, cfg 2.5, er_sde, simple scheduler, about one megapixel (1024×1024 for 1:1). Write the prompt as a detailed English caption. A picture takes about 10–16 s on a 4090 depending on the prompt; the first picture job also loads the MOSS models. The video models stay resident. A finished picture's **Reference** and **Frame** buttons add it to the reference images or set it as the first frame of the video form. For image editing, use Klein, Qwen or Ming.
 

@@ -23,11 +23,13 @@ from model_catalog import (
     MAX_REFS,
     MAX_REF_VIDEOS,
     MUSIC_DURATION_RANGE,
+    REF_VIDEO_RESOLUTIONS,
     RESOLUTIONS,
     SAMPLERS,
     STEPS_RANGE,
     RELAYVSR_MAX_SHORT_SIDE,
     UPSCALERS,
+    VIDEO_VAES,
     upscale_targets,
     canvas_size,
     fixed_sampling,
@@ -152,6 +154,18 @@ async def presets(request):
             "lora_strength_range": LORA_STRENGTH_RANGE,
             "samplers": SAMPLERS,
             "steps_range": STEPS_RANGE,
+            "video_vaes": [
+                {"id": k, "label": v["label"], "file": v["file"]}
+                for k, v in VIDEO_VAES.items()
+            ],
+            "sol_vae_ready": bool(
+                request.app["models"]
+                and request.app["models"].view("video-sol-vae", probe=False)["status"] == "ready"
+            ),
+            "ref_video_resolutions": [
+                {"id": k, "label": v["label"]}
+                for k, v in REF_VIDEO_RESOLUTIONS.items()
+            ],
             "mesh": {
                 "resolutions": [1024, 1536],
                 "texture_sizes": [1024, 2048, 4096],

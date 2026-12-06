@@ -12,6 +12,7 @@ import RefImages from '../RefImages.vue'
 const props = defineProps({
   resolutions: Array, groups: Array, loras: Array, defaultLoras: Object, aspects: Array, durationRange: Array,
   maxRefs: Number, maxRefVideos: Number, strengthRange: Array, samplers: Array,
+  videoVaes: Array, solVaeReady: Boolean, refVideoResolutions: Array,
   ready: Boolean,
 })
 const emit = defineEmits(['created'])
@@ -34,6 +35,8 @@ const lora = ref(saved.lora || '')
 const strength = ref(saved.strength ?? 1)
 // '' runs the model choice's own sampler.
 const sampler = ref(saved.sampler || '')
+const videoVae = ref(saved.videoVae || '')
+const refVideoResolution = ref(saved.refVideoResolution || 'match')
 const aspect = ref(saved.aspect || '16:9')
 const duration = ref(saved.duration || 5)
 const { seed, submitting, error, send } = useJobSubmission(emit)
@@ -57,11 +60,17 @@ const refs = ref([])
 const refVideos = ref([])
 const imageSize = ref(null)
 
-watch([mode, rawMode, sections, raw, resolution, group, lora, strength, sampler, aspect, duration], () => {
+watch([() => props.videoVaes, () => props.solVaeReady], ([vaes, ready]) => {
+  if (vaes?.length && !videoVae.value) videoVae.value = ready ? 'sol' : 'standard'
+}, { immediate: true })
+
+watch([mode, rawMode, sections, raw, resolution, group, lora, strength, sampler, videoVae, refVideoResolution, aspect, duration], () => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       mode: mode.value, rawMode: rawMode.value, sections: sections.value, raw: raw.value,
-      resolution: resolution.value, group: group.value, lora: lora.value, strength: strength.value, sampler: sampler.value, aspect: aspect.value, duration: duration.value,
+      resolution: resolution.value, group: group.value, lora: lora.value, strength: strength.value,
+      sampler: sampler.value, videoVae: videoVae.value, refVideoResolution: refVideoResolution.value,
+      aspect: aspect.value, duration: duration.value,
     }))
   } catch { /* storage unavailable */ }
 }, { deep: true })
@@ -161,7 +170,8 @@ const estimate = computed(() => {
   const steps = currentLora.value?.steps || 4
   const perStep = !attention?.startsWith('Sol') ? dense : attention.includes('dense') ? sparse + (dense - sparse) / steps : sparse
   const [base, perSecond] = OVERHEAD[resolution.value] || [2, 2.1]
-  return Math.round(base + perSecond * duration.value + perStep * steps * duration.value)
+  const vaeSaving = videoVae.value === 'sol' ? (resolution.value === '768p' ? 0.9 : 0.4) : 0
+  return Math.round(base + Math.max(0.4, perSecond - vaeSaving) * duration.value + perStep * steps * duration.value)
 })
 
 const canSubmit = computed(() => props.ready && !submitting.value && hasContent.value && (mode.value !== 'i2v' || !!imageFile.value))
@@ -179,6 +189,7 @@ function submit() {
   form.append('lora', lora.value)
   if (currentLora.value?.models.lora) form.append('lora_strength', String(strength.value))
   if (samplerChoosable.value && sampler.value) form.append('sampler', sampler.value)
+  if (videoVae.value) form.append('video_vae', videoVae.value)
   form.append('aspect_ratio', aspect.value)
   form.append('duration', String(duration.value))
   if (seed.value.trim()) form.append('seed', seed.value.trim())
@@ -189,6 +200,9 @@ function submit() {
   if (mode.value === 'r2v') {
     refs.value.forEach((r) => form.append('ref_image', r.file))
     refVideos.value.forEach((r) => form.append('ref_video', r.file))
+    if (refVideos.value.length && refVideoResolution.value) {
+      form.append('ref_video_resolution', refVideoResolution.value)
+    }
   }
   if (audioFile.value) {
     form.append('audio', audioFile.value)
@@ -213,6 +227,8 @@ function reuse(job, { withSeed = true } = {}) {
   nextTick(() => { if (choice) lora.value = job.lora })
   strength.value = job.lora_strength ?? 1
   sampler.value = job.sampler || ''
+  videoVae.value = job.video_vae || 'standard'
+  refVideoResolution.value = job.ref_video_resolution || 'match'
   const sizes = props.resolutions?.find((r) => r.id === job.preset)?.sizes || {}
   const match = Object.entries(sizes).find(([, s]) => s[0] === job.width && s[1] === job.height)
   if (job.mode === 'r2v') {
@@ -280,7 +296,21 @@ defineExpose({ reuse, useAsRef, useAsFrame, useAsAudio })
     <div v-if="mode === 'r2v'" class="field">
       <span class="field-label">Reference videos<span class="aside">Motion, camera or scene, with its sound</span></span>
       <RefImages v-model="refVideos" video :first="refs.length + 1" :max="maxRefVideos || 3" />
-      <p v-if="refVideos.length" class="help">Each reference video multiplies the generation time (a 5 s clip at 544p: ~26 s → ~100 s).</p>
+      <div v-if="refVideos.length && refVideoResolutions?.length" class="sampler">
+        <span class="section-label">Reference video resolution</span>
+        <div class="chips">
+          <button
+            v-for="r in refVideoResolutions"
+            :key="r.id"
+            type="button"
+            class="chip"
+            :class="{ on: refVideoResolution === r.id }"
+            :aria-pressed="refVideoResolution === r.id"
+            @click="refVideoResolution = r.id"
+          >{{ r.label }}</button>
+        </div>
+      </div>
+      <p v-if="refVideos.length" class="help">Each reference video adds tokens to every step; lowering its resolution speeds up 768p sampling.</p>
     </div>
 
     <div v-if="mode === 'i2v'" class="field composer-attachment">
@@ -322,10 +352,11 @@ defineExpose({ reuse, useAsRef, useAsFrame, useAsAudio })
     </div>
 
     <VideoModelSettings
-      v-model:resolution="resolution" v-model:lora="lora" v-model:strength="strength" v-model:sampler="sampler"
+      v-model:resolution="resolution" v-model:lora="lora" v-model:strength="strength" v-model:sampler="sampler" v-model:video-vae="videoVae"
       :resolutions="resolutions" :group-options="groupOptions" :group="group" :lora-options="loraOptions"
       :recommended="recommended" :current-lora="currentLora" :strength-range="strengthRange"
       :sampler-choosable="samplerChoosable" :samplers="samplers" :effective-sampler="effectiveSampler"
+      :video-vaes="videoVaes" :sol-vae-ready="solVaeReady"
       @pick-group="pickGroup"
     />
 

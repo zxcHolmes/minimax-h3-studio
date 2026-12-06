@@ -4,6 +4,7 @@ All generation runs on the owning worker thread. Each pipeline lives in pipeline
 model_catalog contains only configuration and standard-library helpers.
 """
 
+from collections import OrderedDict
 import gc
 
 from comfy_runtime import bootstrap_comfy, load_larryvrh_nodes
@@ -13,7 +14,7 @@ from audio_runtime import AudioCppPool
 from audio_catalog import native_id as audio_native_id
 from mesh_models import PIXAL3D
 from pipelines import audio_cpp, audio_tools
-from model_catalog import AUDIO_VAE, CLIP, LORAS, VIDEO_VAE, unet_file
+from model_catalog import AUDIO_VAE, CLIP, LORAS, unet_file, video_vae_file
 from pipelines import background, video, picture, music, relayvsr, mesh, media, vision
 
 
@@ -26,7 +27,8 @@ class H3Engine:
         self.family = None
         self.unet = None
         self.base = None
-        self.clip = self.vae = self.audio_vae = None
+        self.clip = self.vae = self.vae_file = self.audio_vae = None
+        self._video_cond_cache = OrderedDict()
         self._moss = None
         self._picture_model = self._picture_models = None
         self._music = None
@@ -58,6 +60,7 @@ class H3Engine:
             SamplerCustomAdvanced,
         )
         from comfy_extras.nodes_minimax_h3 import (
+            EmptyMiniMaxH3LatentAV,
             MiniMaxH3AddGuide,
             MiniMaxH3ImageToVideo,
             MiniMaxH3ReferenceToVideo,
@@ -73,6 +76,7 @@ class H3Engine:
             "BasicScheduler": BasicScheduler,
             "RandomNoise": RandomNoise,
             "SamplerCustomAdvanced": SamplerCustomAdvanced,
+            "EmptyLatentAV": EmptyMiniMaxH3LatentAV,
             "ImageToVideo": MiniMaxH3ImageToVideo,
             "ReferenceToVideo": MiniMaxH3ReferenceToVideo,
             "AddGuide": MiniMaxH3AddGuide,
@@ -83,11 +87,21 @@ class H3Engine:
         self._samplers = {}
         self._turbo = None
 
-    def _load_video_components(self):
+    def _load_video_components(self, video_vae=None):
         if self.clip is None:
             self.clip = self.nodes.CLIPLoader().load_clip(CLIP, "minimax", "default")[0]
+        target_vae = video_vae_file(video_vae)
+        if self.vae is not None and self.vae_file != target_vae:
+            patcher = getattr(self.vae, "patcher", None)
+            if patcher is not None:
+                self.mm.unload_model_and_clones(patcher)
+            self.vae = None
+            self.vae_file = None
+            gc.collect()
+            self.mm.soft_empty_cache()
         if self.vae is None:
-            self.vae = self.nodes.VAELoader().load_vae(VIDEO_VAE)[0]
+            self.vae = self.nodes.VAELoader().load_vae(target_vae)[0]
+            self.vae_file = target_vae
         if self.audio_vae is None:
             self.audio_vae = self.nodes.VAELoader().load_vae(AUDIO_VAE)[0]
 
@@ -132,6 +146,7 @@ class H3Engine:
             self.audio_cpp.stop()
         self.memory.reset()
         self._models.clear()
+        self._video_cond_cache.clear()
         self.base = self.unet = self.family = None
         self._moss = self._music = self._relayvsr = self._mesh = None
         self._background = None
@@ -247,6 +262,8 @@ class H3Engine:
         lora_strength=1.0,
         sampler=None,
         steps=None,
+        video_vae=None,
+        ref_video_resolution=None,
         image_path=None,
         last_image_path=None,
         ref_paths=(),
@@ -269,6 +286,8 @@ class H3Engine:
             lora_strength=lora_strength,
             sampler=sampler,
             steps=steps,
+            video_vae=video_vae,
+            ref_video_resolution=ref_video_resolution,
             image_path=image_path,
             last_image_path=last_image_path,
             ref_paths=ref_paths,
@@ -335,8 +354,8 @@ class H3Engine:
             on_progress=on_progress,
         )
 
-    def _ref_video(self, path, width, height, frames):
-        return media._ref_video(path=path, width=width, height=height, frames=frames)
+    def _ref_video(self, path, width, height, frames, max_area=None):
+        return media._ref_video(path=path, width=width, height=height, frames=frames, max_area=max_area)
 
     def _audio_clip(self, path, start, duration):
         return media._audio_clip(path=path, start=start, duration=duration)

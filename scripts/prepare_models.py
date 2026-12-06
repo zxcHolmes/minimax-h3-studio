@@ -40,6 +40,8 @@ from model_catalog import (  # noqa: E402
     MUSIC_REPO,
     MUSIC_UNET,
     MUSIC_VAE,
+    SOL_VIDEO_VAE,
+    SOL_VIDEO_VAE_SHA256,
     UNETS,
     VIDEO_VAE,
 )
@@ -55,6 +57,7 @@ COMFY_REPO = "Comfy-Org/MiniMax-H3"
 LARRYVRH_NODE = "custom_nodes/ComfyUI-MiniMax-H3-Turbo"
 GROUPS = (
     "shared",
+    "sol-vae",
     "fl2va",
     "ref2va",
     "larryvrh",
@@ -84,6 +87,7 @@ VISION_CHECKSUMS = {model["file"]: model["sha256"] for model in vision.MODELS.va
 CHECKSUMS = (
     IMAGE_CHECKSUMS | AUDIO_CHECKSUMS | LORA_CHECKSUMS | RELAYVSR_CHECKSUMS
     | BACKGROUND_CHECKSUMS | MESH_CHECKSUMS | VISION_CHECKSUMS
+    | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SHA256}
 )
 REPO_REVISIONS = {background.REPO: background.REVISION, TRELLIS_REPO: TRELLIS_REVISION, vision.REPO: vision.REVISION}
 
@@ -93,6 +97,7 @@ def manifest():
     items = [
         ("shared", COMFY_REPO, f"text_encoders/{CLIP}", "text_encoders", CLIP),
         ("shared", COMFY_REPO, f"vae/{VIDEO_VAE}", "vae", VIDEO_VAE),
+        ("sol-vae", COMFY_REPO, f"vae/{SOL_VIDEO_VAE}", "vae", SOL_VIDEO_VAE),
         ("shared", COMFY_REPO, f"vae/{AUDIO_VAE}", "vae", AUDIO_VAE),
     ]
     items += [

@@ -10,8 +10,12 @@ def bad_request(message):
 
 def check_models(request, **job):
     manager = request.app["models"]
-    if manager is not None and (key := job_bundle(job)):
+    if manager is None:
+        return
+    if key := job_bundle(job):
         manager.require(key)
+    if job.get("video_vae") == "sol":
+        manager.require("video-sol-vae")
 
 
 def model_required(exc):

@@ -172,7 +172,23 @@ MAX_REF_VIDEOS = 3
 REF_VIDEO_MIN_SECONDS = 2.0
 CLIP = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
 VIDEO_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
+SOL_VIDEO_VAE = "minimax_h3_sol_vae_int8_convrot.safetensors"
+SOL_VIDEO_VAE_SIZE = 1988306504
+SOL_VIDEO_VAE_SHA256 = "a742069ba173bc3aba64cf8d8289d073e0818f2753f2fc2768f0342645089682"
 AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
+
+VIDEO_VAES = {
+    "standard": {"label": "Standard VAE", "file": VIDEO_VAE},
+    "sol": {"label": "Sol-H3 Fast VAE", "file": SOL_VIDEO_VAE},
+}
+DEFAULT_VIDEO_VAE = "standard"
+
+REF_VIDEO_RESOLUTIONS = {
+    "match": {"label": "Match output", "area": None},
+    "544p": {"label": "544p", "area": RESOLUTIONS["544p"]},
+    "384p": {"label": "384p", "area": 672 * 384},
+}
+DEFAULT_REF_VIDEO_RESOLUTION = "match"
 
 # Music generation: MiniMax Music 3 with the settings of ComfyUI's text-to-music template. The text encoder
 # writes the acoustic tokens autoregressively from caption + lyrics; the DiT then renders them.
@@ -265,7 +281,18 @@ def sampler_name(lora, sampler=None):
     return (not fixed_sampling(lora) and sampler) or p.get("sampler", "euler")
 
 
-def model_info(lora, strength=1.0, sampler=None, steps=None):
+def video_vae_file(video_vae=None):
+    """The video VAE checkpoint a job runs on."""
+    return VIDEO_VAES[video_vae or DEFAULT_VIDEO_VAE]["file"]
+
+
+def ref_video_area(width, height, choice=None):
+    """Target pixel area for reference videos; never exceeds the job's own pixel area."""
+    area = REF_VIDEO_RESOLUTIONS[choice or DEFAULT_REF_VIDEO_RESOLUTION]["area"]
+    return min(width * height, area) if area else width * height
+
+
+def model_info(lora, strength=1.0, sampler=None, steps=None, video_vae=None):
     """The checkpoints and sampling settings a model choice runs on, as shown to users."""
     p = LORAS[lora]
     vsa, sol = p.get("vsa"), p.get("sol")
@@ -277,6 +304,7 @@ def model_info(lora, strength=1.0, sampler=None, steps=None):
         "sampler": sampler_name(lora, sampler),
         "shift_video": p["shift_video"],
         "shift_audio": p["shift_audio"],
+        "vae": video_vae_file(video_vae),
         "attention": (
             f"VSA {vsa['keep']}%"
             if vsa

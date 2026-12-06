@@ -426,6 +426,8 @@ class Worker(threading.Thread):
                 lora_strength=job_strength(job),
                 sampler=job["sampler"],
                 steps=job["steps"],
+                video_vae=job.get("video_vae"),
+                ref_video_resolution=job.get("ref_video_resolution"),
                 image_path=self.settings.uploads / job["image"]
                 if job["image"]
                 else None,

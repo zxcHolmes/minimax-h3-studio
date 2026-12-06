@@ -18,20 +18,21 @@ def load_image(path):
     return torch.from_numpy(np.asarray(img).astype(np.float32) / 255.0)[None]
 
 
-def _ref_video(path, width, height, frames):
+def _ref_video(path, width, height, frames, max_area=None):
     """(IMAGE, AUDIO or None) for a reference video: its first `frames` frames at 24 fps, scaled down (keeping
-    the aspect) to the generation's pixel area, and the same stretch of its soundtrack. The node would put the
-    video on a 1344×768 canvas whatever the job's size, and its tokens join every attention call, so a full
-    size reference can triple a 544p job's sequence and run out of memory."""
+    the aspect) to the target pixel area (defaulting to the generation's pixel area), and the same stretch of
+    its soundtrack. The node would put the video on a 1344×768 canvas whatever the job's size, and its tokens
+    join every attention call, so a smaller target area speeds up ref2va sampling without changing output size."""
     import av
     import numpy as np
     import torch
     from comfy_extras.nodes_audio import load
 
+    target_area = min(width * height, max_area) if max_area else width * height
     with av.open(str(path)) as container:
         stream = container.streams.video[0]
         w, h = stream.codec_context.width, stream.codec_context.height
-        scale = min(1.0, math.sqrt(width * height / (w * h)))
+        scale = min(1.0, math.sqrt(target_area / (w * h)))
         tw, th = (
             max(32, round(w * scale / 32) * 32),
             max(32, round(h * scale / 32) * 32),

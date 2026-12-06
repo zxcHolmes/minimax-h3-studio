@@ -15,7 +15,7 @@ from image_models import IMAGE_MODELS
 from background_models import MODELS as BACKGROUND_MODELS
 from mesh_models import MESH_MODELS, MESH_SHARED, PIXAL3D, PIXAL_CAMERA
 from vision_models import MODELS as VISION_MODELS
-from model_catalog import AUDIO_VAE, CLIP, LORAS, RELAYVSR_MODELS, VIDEO_VAE, unet_file
+from model_catalog import AUDIO_VAE, CLIP, LORAS, RELAYVSR_MODELS, SOL_VIDEO_VAE, SOL_VIDEO_VAE_SIZE, VIDEO_VAE, unet_file
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -28,6 +28,7 @@ HF_SOURCES = {"hf-mirror": "https://hf-mirror.com", "huggingface": "https://hugg
 DEFAULT_HF_SOURCE = "hf-mirror"
 KNOWN_SIZES = (
     BACKGROUND_SIZES
+    | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SIZE}
     | {model["file"]: model["size"] for model in VISION_MODELS.values()}
     | {model["file"]: model["size"] for model in MESH_MODELS.values() if "size" in model}
     | {Path(weight["target"]).name: weight["size"] for weight in AUDIO_WEIGHTS.values()}
@@ -96,6 +97,7 @@ def bundles():
             video_files[files] = key
         video_keys[lora] = video_files[files]
 
+    add("video-sol-vae", "Sol-H3 Fast Video VAE", "Video", (SOL_VIDEO_VAE,))
     for target, model in RELAYVSR_MODELS.items():
         add(f"relayvsr-{target}", f"RelayVSR {target}", "Video", (model["unet"], model["vae"]))
     for key, model in IMAGE_MODELS.items():

@@ -3,12 +3,16 @@
 from model_catalog import (
     ASPECT_RATIOS,
     DEFAULT_LORAS,
+    DEFAULT_REF_VIDEO_RESOLUTION,
+    DEFAULT_VIDEO_VAE,
     LORAS,
     LORA_STRENGTH_RANGE,
     MAX_REFS,
     MAX_REF_VIDEOS,
+    REF_VIDEO_RESOLUTIONS,
     SAMPLERS,
     STEPS_RANGE,
+    VIDEO_VAES,
     canvas_size,
     fixed_sampling,
     with_keyframe_prefix,
@@ -89,6 +93,12 @@ def video_fields(form, common, settings, *, check_models=None):
         raise ValueError(f"steps must be within {STEPS_RANGE}")
     if steps == LORAS[lora]["steps"] or fixed_sampling(lora):
         steps = None
+    video_vae = form.get("video_vae") or DEFAULT_VIDEO_VAE
+    if video_vae not in VIDEO_VAES:
+        raise ValueError(f"video_vae must be one of {', '.join(VIDEO_VAES)}")
+    ref_video_resolution = form.get("ref_video_resolution") or DEFAULT_REF_VIDEO_RESOLUTION
+    if ref_video_resolution not in REF_VIDEO_RESOLUTIONS:
+        raise ValueError(f"ref_video_resolution must be one of {', '.join(REF_VIDEO_RESOLUTIONS)}")
 
     aspect = form.get("aspect_ratio") or "16:9"
     if aspect == "image" and (first or refs or ref_videos):
@@ -110,7 +120,7 @@ def video_fields(form, common, settings, *, check_models=None):
         else "t2v"
     )
     if check_models:
-        check_models(mode=mode, lora=lora)
+        check_models(mode=mode, lora=lora, video_vae=video_vae)
     image_name = save_upload(first, settings.uploads) if first else None
     last_name = save_upload(last, settings.uploads) if last else None
     ref_names = [save_upload(r, settings.uploads) for r in refs]
@@ -126,6 +136,8 @@ def video_fields(form, common, settings, *, check_models=None):
         lora_strength=lora_strength,
         sampler=sampler,
         steps=steps,
+        video_vae=video_vae if video_vae != DEFAULT_VIDEO_VAE else None,
+        ref_video_resolution=ref_video_resolution if family == "ref2va" and ref_video_resolution != DEFAULT_REF_VIDEO_RESOLUTION else None,
         prompt=prompt,
         width=width,
         height=height,

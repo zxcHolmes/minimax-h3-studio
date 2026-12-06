@@ -77,7 +77,7 @@ def job_view(job, positions):
         view["models"] = stored or upscale_model_info(job["upscaler"], job["preset"])
     else:
         view["models"] = stored or (
-            model_info(job["lora"], job_strength(job), job["sampler"], job["steps"])
+            model_info(job["lora"], job_strength(job), job["sampler"], job["steps"], job.get("video_vae"))
             if job["lora"] in LORAS
             else None
         )

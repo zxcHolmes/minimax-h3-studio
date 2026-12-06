@@ -15,6 +15,7 @@ import './forms/form.css'
 const props = defineProps({
   resolutions: Array, groups: Array, loras: Array, defaultLoras: Object, aspects: Array, durationRange: Array,
   maxRefs: Number, maxRefVideos: Number, strengthRange: Array, samplers: Array,
+  videoVaes: Array, solVaeReady: Boolean, refVideoResolutions: Array,
   picture: Object, background: Object, vision: Object, music: Object, mesh: Object, speech: Object, asr: Object, audioTools: Object, ready: Boolean,
 })
 const mode = defineModel('mode', { default: 't2v' })
