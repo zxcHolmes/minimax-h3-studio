@@ -93,7 +93,7 @@ def video_fields(form, common, settings, *, check_models=None):
         raise ValueError(f"steps must be within {STEPS_RANGE}")
     if steps == LORAS[lora]["steps"] or fixed_sampling(lora):
         steps = None
-    video_vae = form.get("video_vae") or DEFAULT_VIDEO_VAE
+    video_vae = DEFAULT_VIDEO_VAE if LORAS[lora].get("dwd") else (form.get("video_vae") or DEFAULT_VIDEO_VAE)
     if video_vae not in VIDEO_VAES:
         raise ValueError(f"video_vae must be one of {', '.join(VIDEO_VAES)}")
     ref_video_resolution = form.get("ref_video_resolution") or DEFAULT_REF_VIDEO_RESOLUTION

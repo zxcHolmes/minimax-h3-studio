@@ -104,17 +104,24 @@ def generate(
     engine.mm.interrupt_current_processing(False)
     timings = {}
     family = LORAS[lora]["family"]
-    target_vae = video_vae_file(video_vae)
+    dwd = bool(LORAS[lora].get("dwd"))
+    # DWD decodes pixels inside the last DiT step; reuse any already-loaded video VAE for keyframe encoding.
+    target_vae = (
+        getattr(engine, "vae_file", None) or video_vae_file(None)
+        if dwd
+        else video_vae_file(video_vae)
+    )
+    vae_choice = None if dwd else video_vae
     if (
         engine.clip is None
         or engine.vae is None
-        or getattr(engine, "vae_file", None) != target_vae
+        or (not dwd and getattr(engine, "vae_file", None) != target_vae)
         or engine.audio_vae is None
         or engine.unet != unet_file(lora)
     ):
         on_progress("loading", 0.0)
         timings["loading"] = time.perf_counter()
-        engine._load_video_components(video_vae)
+        engine._load_video_components(vae_choice)
         engine._check()
         engine._use_base(lora)
     model, sigmas, ksampler = engine._lora_model(lora, lora_strength)
@@ -226,7 +233,10 @@ def generate(
 
             current["stage"] = "decoding"
             stage("decoding")
-            images = engine.nodes.VAEDecode().decode(engine.vae, samples)[0]
+            if dwd:
+                images = engine._piflow_nodes().DWDDecode().decode(samples)[0]
+            else:
+                images = engine.nodes.VAEDecode().decode(engine.vae, samples)[0]
             audio = engine.n["VAEDecodeAudio"].execute(engine.audio_vae, samples)[0]
             engine._check()
 

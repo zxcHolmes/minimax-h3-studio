@@ -3,7 +3,7 @@
 A self-hosted web studio for [MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) audio-video generation on a single GPU machine. It drives ComfyUI as a Python library (no ComfyUI UI, no workflow JSON) so it can use the quantized ComfyUI checkpoints and ComfyUI's dynamic VRAM offloading, and puts a resident job server and a browser UI in front of it.
 
 - **Text to video**, **image to video** (first frame, or first + last frame) and **references to video** (up to 6 images and 3 videos; a reference video passes on its motion, camera, scene and sound).
-- Turbo LoRAs from [larryvrh](https://huggingface.co/larryvrh/MiniMax-H3-Turbo-Lora) (4 steps) and [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex) (6 steps), optionally with training-free sparse attention, plus FastVideo's FastH3 bases, selectable per job; the base model follows the mode automatically.
+- Turbo adapters from [pi-H3 1.5](https://huggingface.co/Lakonik/pi-H3) (2 or 4 steps, Decoding Without a Decoder), [larryvrh](https://huggingface.co/larryvrh/MiniMax-H3-Turbo-Lora) (4 steps) and [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex) (6 steps), optionally with training-free sparse attention, plus FastVideo's FastH3 bases, selectable per job; the base model follows the mode automatically.
 - **Picture generation and editing** with [MOSS-Image](https://huggingface.co/Comfy-Org/MOSS-Image), [FLUX.2 Klein 4B](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B) (4 steps), [Qwen Image 2.1 Turbo](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) (8 steps) and [Ming Image 0.2 Design](https://huggingface.co/Comfy-Org/Ming-Image) (12 steps). Klein, Qwen and Ming edit input images. A finished picture goes into editing, video or 3D with one click.
 - **Background removal** with [BiRefNet v2](https://huggingface.co/Comfy-Org/BiRefNet-v2) outputs a transparent PNG at the original image size.
 - **Select by Prompt** with [WeVisOne-VL](https://huggingface.co/Comfy-Org/WeVisOne-VL) finds or cuts out specific objects in an image.
@@ -17,7 +17,7 @@ A self-hosted web studio for [MiniMax-H3](https://huggingface.co/Comfy-Org/MiniM
 - H3 video output is pixel-identical to the official ComfyUI example workflows with the same settings.
 - Deploy the Docker image locally or over SSH, then download the models you use from the Studio sidebar.
 
-On an RTX 4090 (with Sol-H3 Fast VAE and NVENC), a 5-second clip with sound takes about 16–31 s at 544p and 31–58 s at 768p (down to ~14 s / ~28 s when re-rolling a seed on a cached prompt); a 15-second clip with the recommended 4-step sparse LoRA takes about 49 s at 544p and 106 s at 768p.
+On an RTX 4090 (with NVENC), a 5-second clip with sound takes as little as **~11 s at 544p / ~18 s at 768p** (`14.5 s` cached) with **pi-H3 1.5 2-step DWD · sparse**, or **~16 s / ~31 s** (`~14 s / ~28 s` cached) with **larryvrh v4 4-step · sparse + Sol-H3 Fast VAE**; a 15-second clip takes **~42 s at 544p / ~58 s at 768p** with pi-H3 2-step DWD, or **~49 s / ~106 s** with larryvrh 4-step.
 
 ![MiniMax-H3 Studio: the generation form on the left, matching generation history on the right](doc/screenshots/overview.webp)
 
@@ -27,8 +27,7 @@ Studio runs in Docker on an x86-64 Linux machine with an NVIDIA GPU. The GPU hos
 
 The image compiles CUDA kernels for RTX 40 series GPUs (compute capability 8.9) by default. Set `--build-arg CUDA_ARCHS` with the target GPU capability without the dot when building for another GPU, such as `86` for RTX 30 series. When using `deploy.sh`, set `H3_CUDA_ARCHS` instead.
 
-The Docker build applies the pinned BiRefNet v2 runtime changes from [ComfyUI PR #18240](https://github.com/Comfy-Org/ComfyUI/pull/18240) and its loader prerequisite to the CUDA 12.8 ComfyUI pin. It uses the headless background removal nodes.
-The image also backports the native WeVisOne-VL node from [ComfyUI PR #17632](https://github.com/Comfy-Org/ComfyUI/pull/17632).
+The Docker build tracks upstream ComfyUI (`738cdaa3`, post-`v0.47.0`, which natively includes BiRefNet v2, WeVisOne-VL, Sol-H3-VAE, and the MiniMax-H3 hooks required by `ComfyUI-piFlow`) in a dedicated build stage (`scripts/prepare_comfy_runtime.sh`) so upgrading ComfyUI never invalidates the CUDA `comfy_kitchen` or audio runtime caches.
 
 ### Quick start
 
@@ -160,6 +159,7 @@ Submitting a job with a missing model returns HTTP 409 with a link to Models. On
 | `minimax_h3_ref2va_pruned_int8_convrot` (reference, Pika) | `diffusion_models` | Comfy-Org/MiniMax-H3 | 21 GB |
 | Pika H3 Flex LoRAs (fl2va, ref2va) | `loras` | Pika-Labs/Pika-H3-Flex | 2 GB each |
 | `minimax_h3_turbo_v4_step600_ema` | `loras` | larryvrh/MiniMax-H3-Turbo-Lora | 0.8 GB |
+| `pi_h3_1_5_2step_dwd_adapter_int8_convrot`, `pi_h3_1_5_4step_dwd_adapter_int8_convrot` | `loras` | Lakonik/pi-H3 | 2.19 GB each |
 | `fastvideo_fasth3_8step_v2_pruned_int8_convrot` (FastH3, text / image) | `diffusion_models` | FastVideo/FastVideo-FastH3-Comfy | 22 GB |
 | `fasth3_omniref_8step_pruned_int8_convrot` (FastH3, reference) | `diffusion_models` | FastVideo/FastH3-Omni-Comfy | 22 GB |
 | `moss_image_sft_int8_convrot` (pictures) | `diffusion_models` | Comfy-Org/MOSS-Image | 5.4 GB |
@@ -224,7 +224,16 @@ Finished jobs appear in the matching task-type history: videos play inline, song
 
 ![Two job cards: the same prompt with FastH3 V2 at 768p (71 s) and 544p (39 s)](doc/screenshots/cards.webp)
 
-Models come in three groups. All warm timings below were measured on a single RTX 4090 (24 GB) in Docker with CUDA 12.8, `comfy_kitchen` CUDA INT8 linear + `comfy_kitchen_int8` attention, Sol-H3 Fast Video VAE (`minimax_h3_sol_vae_int8_convrot`), and `h264_nvenc` MP4 encoding.
+Models come in four groups. All warm timings below were measured on a single RTX 4090 (24 GB) in Docker with CUDA 12.8, `comfy_kitchen` CUDA INT8 linear + `comfy_kitchen_int8` attention, Sol-H3 Fast Video VAE (`minimax_h3_sol_vae_int8_convrot`, or DWD direct pixel head for pi-H3), and `h264_nvenc` MP4 encoding.
+
+**pi-H3 1.5 (DWD)** runs Lakonik's 2-step and 4-step pi-Flow v2 adapters (`Lakonik/pi-H3`, `int8_convrot`) on the official fl2va base model (text / image / first+last frame modes, plus guide audio; not Ref2VA) using `ComfyUI-piFlow`. DWD (Decoding Without a Decoder) predicts video pixels directly at the last DiT step, skipping the video VAE decoder (`decoding` drops to ~0.3–0.8 s for audio decode only). Sparse choices follow the official workflow (Sol-Attn `tau=1.0`, first two blocks dense). Works best with detailed prompts in the structured MiniMax-H3 format:
+
+| Adapter | Mode | Steps | 5 s · 544p | 5 s · 768p | 15 s · 544p | 15 s · 768p |
+|---|---|---:|---:|---:|---:|---:|
+| pi-H3 1.5 2-step DWD · sparse (recommended) | text / image | 2 | ~11 s (sampling 7 s) | ~18 s (sampling 13 s; **14.5 s** cached) | **~42 s** (sampling 37 s) | **~58 s** (sampling 52 s) |
+| pi-H3 1.5 2-step DWD · dense | text / image | 2 | — | ~25 s (sampling 21 s; **22.1 s** cached) | — | ~109 s (sampling 103 s; **107.2 s** cached) |
+| pi-H3 1.5 4-step DWD · sparse | text / image | 4 | — | ~30 s (sampling 25 s; **27.0 s** cached) | — | ~101 s (sampling 96 s; **98.9 s** cached) |
+| pi-H3 1.5 4-step DWD · dense | text / image | 4 | — | — | — | ~206 s (sampling 200 s; **203.5 s** cached) |
 
 **MiniMax-H3 + LoRA** runs the fl2va base model with larryvrh's 4-step turbo LoRA for text and image modes. The recommended **sparse** choice adds training-free Sol-Attn sparse attention (`tau=1.3`):
 
@@ -265,8 +274,10 @@ Studio stacks five orthogonal speedups on top of the int8 checkpoints:
 | **5 s 768p** `larryvrh-v4-sparse` · Standard VAE | 2.4 s | 25.9 s | 6.6 s | 1.4 s | **36.3 s** |
 | **5 s 768p** `larryvrh-v4-sparse` · **Sol-H3 Fast VAE** | 2.3 s | 24.3 s | **2.7 s** | 1.2 s | **30.5 s** |
 | **5 s 768p** `larryvrh-v4-sparse` · **Sol-H3 Fast VAE + Cache hit** | **0.0 s** | 24.3 s | **2.7 s** | 1.2 s | **28.2 s** |
+| **5 s 768p** `pih3-1.5-2step-dwd-sparse` · **2-step DWD + Cache hit** | **0.0 s** | **13.0 s** | **0.3 s** | 1.2 s | **14.5 s** |
 | **15 s 768p** `larryvrh-v4-sparse` · Standard VAE (NVENC) | 2.1 s | 93.3 s | 18.7 s | 3.2 s | **117.3 s** |
 | **15 s 768p** `larryvrh-v4-sparse` · **Sol-H3 Fast VAE (NVENC)** | 2.3 s | 93.0 s | **7.5 s** | 3.4 s | **106.2 s** |
+| **15 s 768p** `pih3-1.5-2step-dwd-sparse` · **2-step DWD (NVENC)** | 2.2 s | **52.4 s** | **0.8 s** | 2.4 s | **57.8 s** |
 | **5 s 768p Ref2VA** (`pika-flex-ref2va-sparse-all`, 1× 5 s 768p ref video) · `match` | 31.8 s | 160.8 s | 2.7 s | 1.4 s | **197.4 s** |
 | **5 s 768p Ref2VA** (same shot) · `match` + **Cache hit** | **0.0 s** | 153.2 s | 2.7 s | 0.9 s | **156.8 s** |
 | **5 s 768p Ref2VA** (same shot) · **`ref_video_resolution=544p`** | **16.4 s** | **83.4 s** | 2.7 s | 1.2 s | **103.7 s** |

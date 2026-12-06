@@ -7,7 +7,7 @@ model_catalog contains only configuration and standard-library helpers.
 from collections import OrderedDict
 import gc
 
-from comfy_runtime import bootstrap_comfy, load_larryvrh_nodes
+from comfy_runtime import bootstrap_comfy, load_larryvrh_nodes, load_piflow_nodes
 from engine_errors import Canceled
 from runtime_memory import MemoryPolicy
 from audio_runtime import AudioCppPool
@@ -86,6 +86,7 @@ class H3Engine:
 
         self._samplers = {}
         self._turbo = None
+        self._piflow = None
 
     def _load_video_components(self, video_vae=None):
         if self.clip is None:
@@ -147,6 +148,10 @@ class H3Engine:
         self.memory.reset()
         self._models.clear()
         self._video_cond_cache.clear()
+        if self._piflow is not None:
+            dwd_head = getattr(getattr(getattr(self._piflow, "modules", None), "architectures", None), "dwd_head", None)
+            if dwd_head is not None and hasattr(dwd_head, "DWD_PIXELS"):
+                dwd_head.DWD_PIXELS.clear()
         self.base = self.unet = self.family = None
         self._moss = self._music = self._relayvsr = self._mesh = None
         self._background = None
@@ -176,6 +181,12 @@ class H3Engine:
                     model, p["file"], strength
                 )[0]
                 sampler = turbo.MiniMaxH3TurboSampler().get_sampler()[0]
+            elif p["loader"] == "piflow":
+                piflow = self._piflow_nodes()
+                model = piflow.LakonLabAdapterLoader().load_adapter(
+                    model, p["file"], strength
+                )[0]
+                sampler = self._sampler(p.get("sampler", "euler"))
             else:
                 if p["file"]:
                     model = self.nodes.LoraLoaderModelOnly().load_lora_model_only(
@@ -198,20 +209,33 @@ class H3Engine:
                 if p.get("vsa"):
                     selection = {"selection": "vsa", "keep_percent": p["vsa"]["keep"]}
                     start = p["vsa"]["start"]
+                    dense_blocks = ""
+                    extra_tokens = 256
                 else:  # Sol-Attn: training-free, for bases without VSA's learned coarse branch
                     selection = {"selection": "sol-attn", "tau": p["sol"]["tau"]}
                     start = p["sol"]["start"]
+                    dense_blocks = p["sol"].get("dense_blocks", "")
+                    extra_tokens = p["sol"].get("extra_tokens", 256)
                 model = BlockSparseAttention.execute(
                     model=model,
                     selection=selection,
                     start_percent=start,
                     end_percent=1.0,
-                    dense_blocks="",
+                    dense_blocks=dense_blocks,
                     min_tokens=12288,
-                    extra_tokens=256,
+                    extra_tokens=extra_tokens,
                     sink_conditioning="exact_kv_and_rows",
                 )[0]
-            if p.get("sigmas"):
+            if p.get("piflow_schedule"):
+                sched = p["piflow_schedule"]
+                sigmas = self._piflow_nodes().PiFlowScheduler().get_sigmas(
+                    model,
+                    p["steps"],
+                    sched["min_raw_t"],
+                    sched["max_raw_t"],
+                    sched["final_step_size_scale"],
+                )[0]
+            elif p.get("sigmas"):
                 # Already shifted for the video stream; the DiT derives the audio sigmas from them.
                 sigmas = torch.tensor(p["sigmas"], dtype=torch.float32)
             else:
@@ -225,6 +249,11 @@ class H3Engine:
         if self._turbo is None:
             self._turbo = load_larryvrh_nodes(self.comfyui_path)
         return self._turbo
+
+    def _piflow_nodes(self):
+        if self._piflow is None:
+            self._piflow = load_piflow_nodes(self.comfyui_path)
+        return self._piflow
 
     def cancel(self):
         self._cancel = True

@@ -67,7 +67,12 @@ class FakeEngine:
         self.utils = types.SimpleNamespace(set_progress_bar_global_hook=lambda _hook: None)
         self.nodes = types.SimpleNamespace(
             VAEDecode=lambda: types.SimpleNamespace(
-                decode=lambda vae, samples: (FakeTensor([1, 2, 3, 4, 5]),)
+                decode=lambda vae, samples: self._vae_decode(vae, samples)
+            )
+        )
+        self._piflow = types.SimpleNamespace(
+            DWDDecode=lambda: types.SimpleNamespace(
+                decode=lambda samples: self._dwd_decode(samples)
             )
         )
         self.n = {
@@ -131,6 +136,17 @@ class FakeEngine:
     def _save_thumb(self, frame, path):
         Path(path).write_bytes(b"jpg")
 
+    def _piflow_nodes(self):
+        return self._piflow
+
+    def _vae_decode(self, vae, samples):
+        self.calls.append(("vae_decode", vae))
+        return (FakeTensor([1, 2, 3, 4, 5]),)
+
+    def _dwd_decode(self, samples):
+        self.calls.append(("dwd_decode",))
+        return (FakeTensor([1, 2, 3, 4, 5]),)
+
     def _empty_latent(self, *, width, height, length):
         self.calls.append(("empty_latent", width, height, length))
         return ({"samples": (width, height, length), "fresh": True},)
@@ -168,6 +184,11 @@ class CatalogAndScalingTests(unittest.TestCase):
         self.assertEqual(video_vae_file(None), VIDEO_VAE)
         self.assertEqual(video_vae_file("sol"), SOL_VIDEO_VAE)
         self.assertEqual(model_info("larryvrh-v4-sparse", video_vae="sol")["vae"], SOL_VIDEO_VAE)
+        self.assertIn("video-pih3-1.5-2step-dwd", BUNDLES)
+        self.assertIn("video-pih3-1.5-4step-dwd", BUNDLES)
+        self.assertTrue(BUNDLES["video-pih3-1.5-2step-dwd"].requires_piflow)
+        self.assertEqual(model_info("pih3-1.5-2step-dwd-sparse")["vae"], "DWD")
+        self.assertTrue(model_info("pih3-1.5-2step-dwd-sparse")["dwd"])
 
     def test_ref_video_area_never_exceeds_output_area(self):
         self.assertEqual(ref_video_area(1344, 768, "match"), 1344 * 768)
@@ -214,6 +235,10 @@ class VideoSpeedupApiTests(unittest.IsolatedAsyncioTestCase):
             path.write_bytes(b"ok")
         if bundle.requires_turbo:
             (self.settings.comfyui / "custom_nodes" / "ComfyUI-MiniMax-H3-Turbo").mkdir(
+                parents=True, exist_ok=True
+            )
+        if bundle.requires_piflow:
+            (self.settings.comfyui / "custom_nodes" / "ComfyUI-piFlow").mkdir(
                 parents=True, exist_ok=True
             )
 
@@ -284,6 +309,22 @@ class VideoSpeedupApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(res.status, 201)
         self.assertIsNone((await res.json())["ref_video_resolution"])
+
+        # pi-H3 DWD skips video VAE decoder and does not require Sol-H3-VAE even if sent.
+        self._install_bundle("video-pih3-1.5-2step-dwd")
+        res = await self.client.post(
+            "/api/jobs",
+            data={
+                "prompt": "pi-H3 test",
+                "lora": "pih3-1.5-2step-dwd-sparse",
+                "video_vae": "sol",
+            },
+        )
+        self.assertEqual(res.status, 201)
+        job = await res.json()
+        self.assertIsNone(job["video_vae"])
+        self.assertEqual(job["models"]["vae"], "DWD")
+        self.assertTrue(job["models"]["dwd"])
 
 
 class VideoEncodingCacheTests(unittest.TestCase):
@@ -358,6 +399,22 @@ class VideoEncodingCacheTests(unittest.TestCase):
             self.assertNotIn("encoding_cached", r4)
             self.assertIn(("load_components", SOL_VIDEO_VAE), engine.calls)
             self.assertEqual(r4["models"]["vae"], SOL_VIDEO_VAE)
+
+    def test_dwd_uses_dwd_decode_and_skips_vae_decode(self):
+        engine = FakeEngine()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            res = self._run_generate(
+                engine,
+                root,
+                lora="pih3-1.5-2step-dwd-sparse",
+                prompt="A futuristic city",
+                seed=7,
+            )
+            self.assertIn(("dwd_decode",), engine.calls)
+            self.assertFalse(any(c[0] == "vae_decode" for c in engine.calls))
+            self.assertEqual(res["models"]["vae"], "DWD")
+            self.assertTrue(res["models"]["dwd"])
 
     def test_cond_cache_lru_eviction(self):
         engine = FakeEngine()

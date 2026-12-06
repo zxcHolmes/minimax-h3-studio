@@ -56,3 +56,17 @@ def load_larryvrh_nodes(comfyui_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_piflow_nodes(comfyui_path):
+    import importlib.util
+
+    pkg_dir = Path(comfyui_path) / "custom_nodes" / "ComfyUI-piFlow"
+    init = pkg_dir / "__init__.py"
+    spec = importlib.util.spec_from_file_location(
+        "comfyui_piflow", init, submodule_search_locations=[str(pkg_dir)]
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module

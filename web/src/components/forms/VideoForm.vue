@@ -150,14 +150,16 @@ const { prompt, hasContent, toggleRaw, loadPrompt, applySavedPrompt } = useVideo
 // Dense choices use sage attention; FastH3 runs VSA and the `sparse` choices Sol-Attn, which make steps cheaper. Sparse
 // attention saves more at 768p, whose longer sequences it was made for. Switching base model costs well under a second.
 const STEP_COST = {
-  h3: { fl2va: { '544p': 0.85, '768p': 2.4 } },
+  h3: { fl2va: { '544p': 0.85, '768p': 1.9 } },
+  pih3: { fl2va: { '544p': 0.9, '768p': 2.0 } },
   fasth3: { fl2va: { '544p': 0.65, '768p': 1.3 }, ref2va: { '544p': 0.7, '768p': 1.2 } },
-  pika: { fl2va: { '544p': 0.85, '768p': 2.3 }, ref2va: { '544p': 1.2, '768p': 2.6 } },
+  pika: { fl2va: { '544p': 0.85, '768p': 1.8 }, ref2va: { '544p': 1.2, '768p': 2.6 } },
 }
 // Every step sparse (2026-10-31: larryvrh 14 / 26 s, Pika t2v 17 / 34 s for 5 s; Pika r2v 39 / 84 s for 10.8 s).
 const SPARSE_STEP_COST = {
-  h3: { fl2va: { '544p': 0.7, '768p': 1.32 } },
-  pika: { fl2va: { '544p': 0.57, '768p': 1.12 }, ref2va: { '544p': 0.6, '768p': 1.28 } },
+  h3: { fl2va: { '544p': 0.6, '768p': 1.25 } },
+  pih3: { fl2va: { '544p': 0.7, '768p': 1.4 } },
+  pika: { fl2va: { '544p': 0.55, '768p': 1.06 }, ref2va: { '544p': 0.6, '768p': 1.28 } },
 }
 // Encoding, decoding and saving: seconds plus seconds per second of video.
 const OVERHEAD = { '544p': [2, 1.25], '768p': [1.5, 2.1] }
@@ -170,8 +172,12 @@ const estimate = computed(() => {
   const steps = currentLora.value?.steps || 4
   const perStep = !attention?.startsWith('Sol') ? dense : attention.includes('dense') ? sparse + (dense - sparse) / steps : sparse
   const [base, perSecond] = OVERHEAD[resolution.value] || [2, 2.1]
-  const vaeSaving = videoVae.value === 'sol' ? (resolution.value === '768p' ? 0.9 : 0.4) : 0
-  return Math.round(base + Math.max(0.4, perSecond - vaeSaving) * duration.value + perStep * steps * duration.value)
+  const vaeSaving = currentLora.value?.dwd
+    ? (resolution.value === '768p' ? 1.5 : 0.7)
+    : videoVae.value === 'sol'
+      ? (resolution.value === '768p' ? 0.9 : 0.4)
+      : 0
+  return Math.round(base + Math.max(0.3, perSecond - vaeSaving) * duration.value + perStep * steps * duration.value)
 })
 
 const canSubmit = computed(() => props.ready && !submitting.value && hasContent.value && (mode.value !== 'i2v' || !!imageFile.value))
@@ -189,7 +195,7 @@ function submit() {
   form.append('lora', lora.value)
   if (currentLora.value?.models.lora) form.append('lora_strength', String(strength.value))
   if (samplerChoosable.value && sampler.value) form.append('sampler', sampler.value)
-  if (videoVae.value) form.append('video_vae', videoVae.value)
+  if (videoVae.value && !currentLora.value?.dwd) form.append('video_vae', videoVae.value)
   form.append('aspect_ratio', aspect.value)
   form.append('duration', String(duration.value))
   if (seed.value.trim()) form.append('seed', seed.value.trim())

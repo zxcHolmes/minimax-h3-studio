@@ -87,7 +87,7 @@ const emit = defineEmits(['pick-group'])
           >{{ s }}<template v-if="s === currentLora.models.sampler"> (default)</template></button>
         </div>
       </div>
-      <div v-if="videoVaes?.length" class="sampler">
+      <div v-if="videoVaes?.length && !currentLora?.dwd" class="sampler">
         <span class="section-label">Video VAE</span>
         <div class="chips">
           <button
@@ -109,7 +109,11 @@ const emit = defineEmits(['pick-group'])
           <dd class="mono">{{ effectiveSampler }} · {{ currentLora.steps }} steps · shift {{ currentLora.models.shift_video }}/{{ currentLora.models.shift_audio }}</dd>
         </div>
         <div v-if="currentLora.models.attention"><dt>Attn</dt><dd class="mono">{{ currentLora.models.attention }}</dd></div>
-        <div v-if="videoVaes?.length">
+        <div v-if="currentLora.dwd">
+          <dt>Decode</dt>
+          <dd class="mono">DWD (direct pixel head)</dd>
+        </div>
+        <div v-else-if="videoVaes?.length">
           <dt>VAE</dt>
           <dd class="mono" :title="videoVaes.find((v) => v.id === (videoVae || 'standard'))?.file">{{ shortModel(videoVaes.find((v) => v.id === (videoVae || 'standard'))?.file || currentLora.models.vae) }}</dd>
         </div>

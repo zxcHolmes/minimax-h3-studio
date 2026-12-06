@@ -46,18 +46,18 @@ RUN --mount=type=secret,id=github_mirror \
     bash scripts/prepare_docker_runtime.sh audio
 
 FROM base AS comfy-python
-COPY scripts/prepare_docker_runtime.sh /tmp/prepare-runtime
+ARG COMFYUI_REV=738cdaa347236403a112d06f4cd66cab2d19ae61
+ARG TURBO_REV=77bfa67575b14e3be6214f1747732e540c68b5dd
+ARG PIFLOW_REV=f259c78d494b16536626617104383ec0d88c0960
+COPY scripts/prepare_comfy_runtime.sh /tmp/prepare-comfy-runtime
 RUN --mount=type=cache,id=studio-comfy-uv,target=/root/.cache/uv \
     --mount=type=secret,id=github_mirror \
     --mount=type=secret,id=python_wheels \
-    bash /tmp/prepare-runtime comfy
+    bash /tmp/prepare-comfy-runtime
 
 FROM comfy-python AS comfy
 RUN --mount=type=bind,from=kitchen,source=/wheels,target=/wheels \
     uv pip install --no-cache --python /opt/studio-venv/bin/python /wheels/comfy_kitchen-*.whl
-RUN --mount=type=bind,source=scripts/comfy-birefnet-v2.patch,target=/tmp/comfy-birefnet-v2.patch \
-    --mount=type=bind,source=scripts/comfy-wevisone-vl.patch,target=/tmp/comfy-wevisone-vl.patch \
-    git -C /opt/ComfyUI apply /tmp/comfy-birefnet-v2.patch /tmp/comfy-wevisone-vl.patch
 
 FROM base AS studio
 ENV PATH=/opt/studio-venv/bin:$PATH \

@@ -10,6 +10,7 @@ RESOLUTIONS = {"544p": 960 * 544, "768p": 1344 * 768}
 # Model groups shown to users: H3 bases take a LoRA, FastH3 bases are distilled and take none.
 GROUPS = {
     "h3": "MiniMax-H3 + LoRA",
+    "pih3": "pi-H3 1.5 (DWD)",
     "fasth3": "FastVideo FastH3",
     "pika": "Pika H3 Flex",
 }
@@ -40,6 +41,45 @@ LORAS = {
         "steps": 4,
         "shift_video": 12.0,
         "shift_audio": 3.0,
+        "resolutions": ["544p", "768p"],
+    },
+    # pi-H3 1.5 DWD: 2-step and 4-step pi-Flow v2 adapters with Decoding Without a Decoder (direct pixel head
+    # on the official fl2va base, skipping the video VAE decoder). Uses ComfyUI-piFlow's LakonLabAdapterLoader,
+    # PiFlowScheduler (max_raw_t=1.0, final_step_size_scale=0.5), Euler sampler, and DWDDecode.
+    "pih3-1.5-2step-dwd": {
+        "group": "pih3",
+        "family": "fl2va",
+        "source": "Lakonik/pi-H3",
+        "sha256": "486ec7a69badeafadc12876c6a45321f83dcbfb55775dd4f222e04657a3a9a5c",
+        "size": 2192176240,
+        "label": "pi-H3 1.5 2-step DWD",
+        "loader": "piflow",
+        "file": "pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors",
+        "sampler": "euler",
+        "steps": 2,
+        "piflow_schedule": {"min_raw_t": 0.0, "max_raw_t": 1.0, "final_step_size_scale": 0.5},
+        "dwd": True,
+        "shift_video": 12.0,
+        "shift_audio": 3.0,
+        "fixed": True,
+        "resolutions": ["544p", "768p"],
+    },
+    "pih3-1.5-4step-dwd": {
+        "group": "pih3",
+        "family": "fl2va",
+        "source": "Lakonik/pi-H3",
+        "sha256": "107f17aa1b6e4e228f0fdfd7620090546c6b23fdc6a90d515a33dcfff7b7f3a6",
+        "size": 2192176240,
+        "label": "pi-H3 1.5 4-step DWD",
+        "loader": "piflow",
+        "file": "pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors",
+        "sampler": "euler",
+        "steps": 4,
+        "piflow_schedule": {"min_raw_t": 0.0, "max_raw_t": 1.0, "final_step_size_scale": 0.5},
+        "dwd": True,
+        "shift_video": 12.0,
+        "shift_audio": 3.0,
+        "fixed": True,
         "resolutions": ["544p", "768p"],
     },
     # FastVideo's 8-step distilled bases, settings from ComfyUI's FastH3 templates.
@@ -113,6 +153,17 @@ LORAS = {
         "resolutions": ["544p", "768p"],
     },
 }
+# pi-H3 1.5 DWD sparse choices follow ComfyUI-piFlow's official workflow: Sol-Attn tau=1.0 with the first two
+# transformer blocks kept dense ("0, 1") and extra_tokens=0. List sparse before dense so sparse is recommended.
+for _key in ("pih3-1.5-2step-dwd", "pih3-1.5-4step-dwd"):
+    _dense = LORAS.pop(_key)
+    LORAS[_key + "-sparse"] = {
+        **_dense,
+        "label": _dense["label"] + " · sparse",
+        "sol": {"tau": 1.0, "start": 0.0, "dense_blocks": "0, 1", "extra_tokens": 0},
+    }
+    LORAS[_key] = {**_dense, "label": _dense["label"] + " · dense"}
+
 # Pika with sparse attention: the same LoRAs plus Sol-Attn (tau 1.3 keeps ~10% of key blocks exact). `-sparse-all` runs
 # every step sparse (start 0); `-sparse` keeps the first of the six steps dense (start 0.2 at shift 12); the plain keys
 # stay dense as in Pika's templates. Pika was not trained for sparse attention; it is a speed choice. The frontend
@@ -296,6 +347,7 @@ def model_info(lora, strength=1.0, sampler=None, steps=None, video_vae=None):
     """The checkpoints and sampling settings a model choice runs on, as shown to users."""
     p = LORAS[lora]
     vsa, sol = p.get("vsa"), p.get("sol")
+    dwd = bool(p.get("dwd"))
     return {
         "unet": unet_file(lora),
         "lora": p["file"],
@@ -304,7 +356,8 @@ def model_info(lora, strength=1.0, sampler=None, steps=None, video_vae=None):
         "sampler": sampler_name(lora, sampler),
         "shift_video": p["shift_video"],
         "shift_audio": p["shift_audio"],
-        "vae": video_vae_file(video_vae),
+        "vae": "DWD" if dwd else video_vae_file(video_vae),
+        "dwd": dwd,
         "attention": (
             f"VSA {vsa['keep']}%"
             if vsa

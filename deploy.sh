@@ -125,7 +125,14 @@ deploy_target() (
   mkdir -p "$workspace"
   exec 9>"$workspace/$name.lock"
   flock 9
-  DOCKER_BUILDKIT=1 docker build --build-arg "CUDA_ARCHS=${H3_CUDA_ARCHS:-89}" -t "$image" "$1"
+  build_args=(--build-arg "CUDA_ARCHS=${H3_CUDA_ARCHS:-89}")
+  if [[ -n "${H3_BUILD_PROXY:-}" ]]; then
+    build_args+=(--build-arg "HTTP_PROXY=$H3_BUILD_PROXY" --build-arg "HTTPS_PROXY=$H3_BUILD_PROXY" --build-arg "NO_PROXY=127.0.0.1,localhost")
+  fi
+  if [[ -n "${H3_GITHUB_MIRROR:-}" ]]; then build_args+=(--secret id=github_mirror,env=H3_GITHUB_MIRROR); fi
+  if [[ -n "${H3_AUDIO_RUNTIME_URL:-}" ]]; then build_args+=(--secret id=audio_runtime_url,env=H3_AUDIO_RUNTIME_URL); fi
+  if [[ -n "${H3_PYTHON_WHEELS:-}" ]]; then build_args+=(--secret id=python_wheels,env=H3_PYTHON_WHEELS); fi
+  DOCKER_BUILDKIT=1 docker build "${build_args[@]}" -t "$image" "$1"
 
   candidate="$name.next.$$"
   previous="$name.previous.$$"
@@ -187,7 +194,8 @@ remote() {
     printf 'set -euo pipefail\n'
     for key in H3_DATA_DIR H3_MODELS_DIR H3_COMFY_MODELS_DIR H3_AUDIOCPP_MODELS_DIR \
       H3_AUDIO_TOOLS_MODELS_DIR H3_SQLITE_HOST_DIR H3_DEPLOY_WORKSPACE H3_CONTAINER_NAME \
-      H3_IMAGE H3_GPU_DEVICE H3_CUDA_ARCHS "${runtime_keys[@]}"; do
+      H3_IMAGE H3_GPU_DEVICE H3_CUDA_ARCHS H3_BUILD_PROXY H3_GITHUB_MIRROR H3_AUDIO_RUNTIME_URL H3_PYTHON_WHEELS \
+      "${runtime_keys[@]}"; do
       if [[ -n "${!key+x}" ]]; then printf 'export %s=%q\n' "$key" "${!key}"; fi
     done
     declare -p runtime_keys
@@ -210,8 +218,7 @@ else
     --exclude='*.safetensors' --exclude='*.gguf' --exclude='*.ckpt' \
     --exclude='*.pt' --exclude='*.pth' --exclude='*.onnx' \
     --include='/server/' --include='/server/**/' --include='/server/**.py' \
-    --include='/scripts/' --include='/scripts/*.py' --include='/scripts/prepare_docker_runtime.sh' --include='/scripts/comfy-birefnet-v2.patch' \
-    --include='/scripts/comfy-wevisone-vl.patch' \
+    --include='/scripts/' --include='/scripts/*.py' --include='/scripts/*.sh' \
     --include='/web/' --include='/web/index.html' --include='/web/vite.config.js' \
     --include='/web/package.json' --include='/web/package-lock.json' \
     --include='/web/public/***' --include='/web/src/***' --exclude='*' \

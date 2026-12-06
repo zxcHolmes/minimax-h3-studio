@@ -55,12 +55,14 @@ from model_download import fetch_file
 
 COMFY_REPO = "Comfy-Org/MiniMax-H3"
 LARRYVRH_NODE = "custom_nodes/ComfyUI-MiniMax-H3-Turbo"
+PIFLOW_NODE = "custom_nodes/ComfyUI-piFlow"
 GROUPS = (
     "shared",
     "sol-vae",
     "fl2va",
     "ref2va",
     "larryvrh",
+    "pih3",
     "pika",
     "fasth3",
     "image",

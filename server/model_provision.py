@@ -20,7 +20,7 @@ from model_catalog import AUDIO_VAE, CLIP, LORAS, RELAYVSR_MODELS, SOL_VIDEO_VAE
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from prepare_audio_runtime import runtime_installed as audio_runtime_installed
-from prepare_models import BACKGROUND_SIZES, LARRYVRH_NODE, asset_path, asset_ready, asset_urls, fetch_asset, hf_url, manifest
+from prepare_models import BACKGROUND_SIZES, LARRYVRH_NODE, PIFLOW_NODE, asset_path, asset_ready, asset_urls, fetch_asset, hf_url, manifest
 from model_download import fetch_file, remote_size
 
 ACTIVE = {"queued", "downloading", "pausing"}
@@ -29,6 +29,7 @@ DEFAULT_HF_SOURCE = "hf-mirror"
 KNOWN_SIZES = (
     BACKGROUND_SIZES
     | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SIZE}
+    | {lora["file"]: lora["size"] for lora in LORAS.values() if lora.get("file") and lora.get("size")}
     | {model["file"]: model["size"] for model in VISION_MODELS.values()}
     | {model["file"]: model["size"] for model in MESH_MODELS.values() if "size" in model}
     | {Path(weight["target"]).name: weight["size"] for weight in AUDIO_WEIGHTS.values()}
@@ -74,6 +75,7 @@ class Bundle:
     assets: tuple = ()
     tool: str | None = None
     requires_turbo: bool = False
+    requires_piflow: bool = False
     requires_audio_runtime: bool = False
 
 
@@ -93,7 +95,14 @@ def bundles():
             label = model["label"].split(" · ", 1)[0]
             if model["group"] == "pika":
                 label += " (Reference)" if model["family"] == "ref2va" else " (Text and frames)"
-            add(key, label, "Video", files, requires_turbo=model["loader"] == "larryvrh")
+            add(
+                key,
+                label,
+                "Video",
+                files,
+                requires_turbo=model["loader"] == "larryvrh",
+                requires_piflow=model["loader"] == "piflow",
+            )
             video_files[files] = key
         video_keys[lora] = video_files[files]
 
@@ -226,6 +235,8 @@ class ModelManager:
             return "The ComfyUI model directory is unavailable in this container."
         if bundle.requires_turbo and not (self.settings.comfyui / LARRYVRH_NODE).is_dir():
             return "The H3 Turbo node is missing from the image. Rebuild the container."
+        if bundle.requires_piflow and not (self.settings.comfyui / PIFLOW_NODE).is_dir():
+            return "The pi-Flow node is missing from the image. Rebuild the container."
         if bundle.requires_audio_runtime and not audio_runtime_installed(self.audio_root):
             return "The audio.cpp runtime is missing from the image. Rebuild the container."
         if bundle.tool and not tool_runtime_installed(self.settings.audio_tools, bundle.tool):

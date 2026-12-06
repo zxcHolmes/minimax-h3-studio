@@ -141,6 +141,7 @@ async def presets(request):
                     "label": v["label"],
                     "steps": v["steps"],
                     "fixed": fixed_sampling(k),
+                    "dwd": bool(v.get("dwd")),
                     "resolutions": v["resolutions"],
                     "models": model_info(k),
                 }
