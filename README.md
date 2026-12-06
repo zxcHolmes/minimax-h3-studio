@@ -70,6 +70,47 @@ Give UID 1000 write access to the data directory and the SQLite directory if mou
 
 When migrating an existing Studio instance, stop it and mount its original data directory so the new container can read the same SQLite database and media. To split SQLite onto its own mount, stop Studio and move the database and any SQLite sidecar files together. Use one running Studio container per database.
 
+### Windows (Docker Desktop + WSL2)
+
+> **Reference guide (not directly tested on Windows):** Studio targets x86-64 Linux hosts, but the same Linux container can run on Windows 10/11 through Docker Desktop's WSL2 backend with NVIDIA CUDA-on-WSL GPU passthrough.
+
+- **Prerequisites**: Install an NVIDIA Windows driver that supports CUDA 12.8 or newer on the Windows host (do not install a Linux GPU driver inside WSL2), enable WSL2, and use Docker Desktop with the WSL2 backend. Verify GPU passthrough in PowerShell before building:
+  ```powershell
+  docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
+  ```
+- **GPU & port flags**: Use `--gpus all` instead of CDI (`--device nvidia.com/gpu=all`) and explicit port publishing (`-p 8190:8190`, plus `-p 8443:8443` when `H3_HTTPS=1`) instead of `--network host`. Pass `--build-arg CUDA_ARCHS=86` for RTX 30 series, `89` for RTX 40 series (default), or `120` for RTX 50 series.
+- **Keep data and checkpoints on ext4 / Docker volumes**: ComfyUI's DynamicVRAM memory-maps multi-gigabyte checkpoints and Studio writes SQLite WAL files under `/data`. Avoid bind-mounting Windows NTFS paths (e.g. `D:\models` via WSL2 9P), which severely slows weight loading and can break SQLite locking. Use Docker named volumes or a WSL2 ext4 directory:
+  ```powershell
+  docker volume create h3_data
+  docker volume create h3_models_comfyui
+  docker volume create h3_models_audio_cpp
+  docker volume create h3_models_audio_tools
+
+  docker run -d --name minimax-h3-studio --restart unless-stopped `
+    --gpus all `
+    -p 8190:8190 `
+    -v h3_data:/data `
+    -v h3_models_comfyui:/models/comfyui `
+    -v h3_models_audio_cpp:/models/audio_cpp `
+    -v h3_models_audio_tools:/models/audio_tools `
+    minimax-h3-studio:local
+  ```
+- **Reusing an existing Linux ext4 SSD on a dual-boot machine**: If checkpoints and `/data` live on a separate physical ext4 SSD, mount it directly into WSL2 (Administrator PowerShell) instead of re-downloading weights or using third-party NTFS/ext4 drivers:
+  ```powershell
+  Get-CimInstance -Query "SELECT DeviceID, Model, Size, Partitions FROM Win32_DiskDrive"
+  wsl --mount \\.\PHYSICALDRIVE1 --partition 1 --type ext4
+  # Unmount cleanly before rebooting or switching OS:
+  wsl --unmount \\.\PHYSICALDRIVE1
+  ```
+  Mounted partitions appear inside WSL2 under `/mnt/wsl/` (and in Windows File Explorer at `\\wsl.localhost\<Distro>\mnt\wsl\`) and can be bind-mounted into Docker from a WSL2 shell. Disable Windows **Fast Startup** on dual-boot systems to avoid dirty filesystem locks when switching OS.
+- **WSL2 memory limit**: WSL2 defaults to 50% of host RAM, which can be tight when buffering the 32B text encoder and 21 GB DiT. Raise it in `%UserProfile%\.wslconfig` (for example on a 64 GB host), then run `wsl --shutdown`:
+  ```ini
+  [wsl2]
+  memory=48GB
+  swap=16GB
+  ```
+- **NVENC fallback**: If `h264_nvenc` is unavailable under WSL2's driver passthrough, Studio logs a warning and automatically falls back to software `libx264` (`veryfast`, `crf=18`) with no configuration changes needed.
+
 ### HTTPS
 
 Set `H3_HTTPS=1` to also serve HTTPS on port 8443. Set `H3_TLS_HOSTS` to the names or addresses used by client browsers. Studio stores the local CA and certificates under `/data/tls`. For remote microphone recording, download the CA from `/ca.crt` and trust it on the device running the browser.
