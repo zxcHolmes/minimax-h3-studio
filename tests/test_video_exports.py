@@ -2,10 +2,14 @@
 
 import asyncio
 import json
+from pathlib import Path
 import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 from api_support import APIAppTestCase
+from pipelines import media
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg tools required")
@@ -63,3 +67,29 @@ class VideoExportTests(APIAppTestCase):
         self.store.update(job["id"], status="done", video="missing.mp4")
         response = await self.client.post(route)
         self.assertEqual(response.status, 404)
+
+
+class SaveVideoFallbackTests(unittest.TestCase):
+    def test_save_video_prefers_nvenc_and_falls_back_to_libx264_veryfast(self):
+        calls = []
+
+        def fake_encode(images, fps, audio, path, *, codec, options):
+            calls.append((codec, dict(options)))
+            if codec == "h264_nvenc":
+                Path(path).write_bytes(b"partial")
+                raise RuntimeError("nvenc unavailable")
+            self.assertFalse(Path(path).exists())
+            Path(path).write_bytes(b"ok")
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "clip.mp4"
+            with mock.patch.object(media, "_encode_mp4", side_effect=fake_encode):
+                media._save_video("imgs", 24.0, None, out)
+            self.assertEqual(out.read_bytes(), b"ok")
+        self.assertEqual(
+            calls,
+            [
+                ("h264_nvenc", {"preset": "p4", "cq": "19", "rc": "vbr"}),
+                ("libx264", {"preset": "veryfast", "crf": "18"}),
+            ],
+        )

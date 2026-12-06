@@ -63,8 +63,6 @@ class H3Engine:
             MiniMaxH3ReferenceToVideo,
             MiniMaxH3SigmaShift,
         )
-        from comfy_extras.nodes_video import CreateVideo
-        from comfy_api.latest import Types
 
         self.nodes = nodes
         self.mm = comfy.model_management
@@ -79,10 +77,8 @@ class H3Engine:
             "ReferenceToVideo": MiniMaxH3ReferenceToVideo,
             "AddGuide": MiniMaxH3AddGuide,
             "SigmaShift": MiniMaxH3SigmaShift,
-            "CreateVideo": CreateVideo,
             "KSamplerSelect": KSamplerSelect,
         }
-        self.Types = Types
 
         self._samplers = {}
         self._turbo = None
@@ -171,13 +167,19 @@ class H3Engine:
                         model, p["file"], strength
                     )[0]
                 sampler = self._sampler(p.get("sampler", "euler"))
-            if p.get("vsa") or p.get("sol"):
+            from comfy.ldm.modules.attention import (
+                COMFY_KITCHEN_INT8_ATTENTION_IS_AVAILABLE,
+            )
+
+            if COMFY_KITCHEN_INT8_ATTENTION_IS_AVAILABLE:
                 from comfy_extras.nodes_model_advanced import ModelAttentionBackend
-                from comfy_extras.nodes_sparse_attention import BlockSparseAttention
 
                 model = ModelAttentionBackend.execute(
                     model=model, attention="comfy kitchen attention"
                 )[0]
+            if p.get("vsa") or p.get("sol"):
+                from comfy_extras.nodes_sparse_attention import BlockSparseAttention
+
                 if p.get("vsa"):
                     selection = {"selection": "vsa", "keep_percent": p["vsa"]["keep"]}
                     start = p["vsa"]["start"]
@@ -341,6 +343,9 @@ class H3Engine:
 
     def _thumb_from_video(self, video_path, thumb_path):
         return media._thumb_from_video(video_path=video_path, thumb_path=thumb_path)
+
+    def _save_video(self, images, fps, audio, path):
+        return media._save_video(images=images, fps=fps, audio=audio, path=path)
 
     def _save_mp3(self, audio, path):
         return media._save_mp3(audio=audio, path=path)

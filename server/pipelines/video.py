@@ -133,12 +133,7 @@ def generate(
 
             current["stage"] = "saving"
             stage("saving")
-            video = engine.n["CreateVideo"].execute(images, float(FPS), audio)[0]
-            video.save_to(
-                str(video_path),
-                format=engine.Types.VideoContainer("mp4"),
-                codec=engine.Types.VideoCodec("auto"),
-            )
+            engine._save_video(images, float(FPS), audio, video_path)
             engine._save_thumb(images[images.shape[0] // 2], thumb_path)
     except engine.mm.InterruptProcessingException:
         raise Canceled()

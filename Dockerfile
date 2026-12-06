@@ -61,7 +61,7 @@ RUN --mount=type=bind,source=scripts/comfy-birefnet-v2.patch,target=/tmp/comfy-b
 
 FROM base AS studio
 ENV PATH=/opt/studio-venv/bin:$PATH \
-    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility,video \
     H3_COMFYUI=/opt/ComfyUI \
     H3_AUDIOCPP_DIR=/opt/audio-cpp \
     H3_AUDIO_TOOLS_DIR=/opt/audio-tools \
@@ -78,7 +78,11 @@ COPY server ./server
 COPY scripts ./scripts
 COPY LICENSE ./
 
-RUN install -d -o 1000 -g 1000 /home/studio /data /models /models/comfyui /models/audio_cpp /models/audio_tools \
+RUN cublas_lt=$(find /opt/studio-venv -name 'libcublasLt.so.12' -print -quit) \
+    && test -n "$cublas_lt" \
+    && ln -sf "$cublas_lt" /usr/local/lib/libcublasLt.so \
+    && ldconfig \
+    && install -d -o 1000 -g 1000 /home/studio /data /models /models/comfyui /models/audio_cpp /models/audio_tools \
     && bash scripts/prepare_docker_runtime.sh model-paths \
     && chown -R 1000:1000 /models \
     && git config --system --add safe.directory /opt/ComfyUI

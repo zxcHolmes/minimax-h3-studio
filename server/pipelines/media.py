@@ -1,7 +1,12 @@
 """Media pipeline and helpers."""
 
+from fractions import Fraction
+import logging
 import math
+from pathlib import Path
 from model_catalog import FPS, frame_count
+
+log = logging.getLogger("h3.media")
 
 
 def load_image(path):
@@ -81,6 +86,84 @@ def _thumb_from_video(video_path, thumb_path):
                 break
     _save_thumb(torch.from_numpy(middle).float() / 255.0, thumb_path)
     return total
+
+
+def _encode_mp4(images, fps, audio, path, *, codec, options):
+    """Encode an [N, H, W, C] float tensor (and optional ComfyUI AUDIO dict) to MP4 via PyAV."""
+    import av
+
+    num_frames, height, width = int(images.shape[0]), int(images.shape[1]), int(images.shape[2])
+    frame_rate = Fraction(round(float(fps) * 1000), 1000)
+
+    with av.open(str(path), mode="w", format="mp4", options={"movflags": "+faststart"}) as output:
+        video_stream = output.add_stream(codec, rate=frame_rate)
+        video_stream.width = width
+        video_stream.height = height
+        video_stream.pix_fmt = "yuv420p"
+        video_stream.options = dict(options)
+
+        audio_stream = None
+        waveform = None
+        sample_rate = None
+        layout = "stereo"
+        if audio and audio.get("waveform") is not None and audio["waveform"].shape[-1] > 0:
+            sample_rate = int(audio["sample_rate"])
+            wave = audio["waveform"][0] if audio["waveform"].ndim == 3 else audio["waveform"]
+            max_samples = math.ceil((sample_rate / frame_rate) * num_frames)
+            wave = wave[:, :max_samples]
+            channels = int(wave.shape[0])
+            if channels not in (1, 2, 6):
+                wave = wave[:2]
+                channels = int(wave.shape[0])
+            layout = {1: "mono", 2: "stereo", 6: "5.1"}[channels]
+            audio_stream = output.add_stream("aac", rate=sample_rate, layout=layout)
+            waveform = wave
+
+        for i in range(num_frames):
+            rgb = (images[i, ..., :3].clamp(0, 1) * 255).byte().cpu().numpy()
+            frame = av.VideoFrame.from_ndarray(rgb, format="rgb24").reformat(format="yuv420p")
+            frame.pts = i
+            for packet in video_stream.encode(frame):
+                output.mux(packet)
+
+        for packet in video_stream.encode(None):
+            output.mux(packet)
+
+        if audio_stream is not None and waveform is not None:
+            aframe = av.AudioFrame.from_ndarray(
+                waveform.float().cpu().contiguous().numpy(), format="fltp", layout=layout
+            )
+            aframe.sample_rate = sample_rate
+            aframe.pts = 0
+            for packet in audio_stream.encode(aframe):
+                output.mux(packet)
+            for packet in audio_stream.encode(None):
+                output.mux(packet)
+
+
+def _save_video(images, fps, audio, path):
+    """Save video to MP4 using hardware h264_nvenc when available, falling back to libx264 veryfast."""
+    try:
+        _encode_mp4(
+            images,
+            fps,
+            audio,
+            path,
+            codec="h264_nvenc",
+            options={"preset": "p4", "cq": "19", "rc": "vbr"},
+        )
+        return
+    except Exception as exc:
+        log.warning("h264_nvenc failed (%s); falling back to libx264 veryfast", exc)
+        Path(path).unlink(missing_ok=True)
+    _encode_mp4(
+        images,
+        fps,
+        audio,
+        path,
+        codec="libx264",
+        options={"preset": "veryfast", "crf": "18"},
+    )
 
 
 def _save_mp3(audio, path):
