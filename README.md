@@ -122,6 +122,8 @@ The compact workspace keeps the tools on the left and the composer below the res
 
 ## Google Colab
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zxcHolmes/minimax-h3-studio/blob/master/colab/minimax_h3_studio.ipynb)
+
 No local NVIDIA GPU is required. Anyone with a **Google AI / Google One subscription** (which includes monthly Colab Compute Units) or a Colab Pro / Pro+ / Pay-As-You-Go plan can run MiniMax-H3 Studio directly on Google Colab using [`colab/minimax_h3_studio.ipynb`](colab/minimax_h3_studio.ipynb), exposed over HTTPS via a Cloudflare Tunnel and protected by optional password login.
 
 ### Recommended Colab GPUs
@@ -135,14 +137,10 @@ No local NVIDIA GPU is required. Anyone with a **Google AI / Google One subscrip
 
 ### How to run on Colab
 
-1. **Open the notebook from GitHub** (recommended so you always get the latest version without manual uploads):
-   ```text
-   https://colab.research.google.com/github/<owner>/<repo>/blob/master/colab/minimax_h3_studio.ipynb
-   ```
-   Alternatively, upload [`colab/minimax_h3_studio.ipynb`](colab/minimax_h3_studio.ipynb) to Colab directly.
+1. **Open the notebook directly in Colab** by clicking the **Open in Colab** badge above (or opening [`colab/minimax_h3_studio.ipynb`](https://colab.research.google.com/github/zxcHolmes/minimax-h3-studio/blob/master/colab/minimax_h3_studio.ipynb) directly from GitHub so you always get the latest version without manual uploads).
 2. **Select a GPU runtime**: choose **Runtime → Change runtime type** and select **RTX PRO 6000** or **A100** (enable **High-RAM** if shown).
 3. **Run Cell 1 — Check GPU, RAM, and Disk**: confirms the assigned GPU, driver version, compute capability, RAM, and available local disk space.
-4. **Run Cell 2 — Clone or Update Repository**: set `REPO_URL` to your repository URL and run it. Re-running this cell pulls script and server updates in place without resetting the runtime.
+4. **Run Cell 2 — Clone or Update Repository**: clones the repository (pre-filled with the repository URL). Re-running this cell pulls script and server updates in place without resetting the runtime.
 5. **Run Cell 3 — Install Runtime**: executes [`scripts/colab_setup.sh`](scripts/colab_setup.sh), mirroring the `Dockerfile` (system packages, `cloudflared`, Node 22 frontend build, Python 3.12 via `uv`, headless ComfyUI, PyTorch cu128, `comfy_kitchen`, `audio.cpp`, and audio tools) with live streaming logs saved to `/content/h3-logs/setup.log`.
    - **Fast prebuilt `comfy_kitchen` install**: leaving `KITCHEN_WHEEL_URL` empty automatically downloads and SHA256-verifies the prebuilt multi-architecture wheel (`75-real;80-real;89;120`, covering T4 / A100 / L4 / RTX PRO 6000) from the repository's `colab-wheels-v0.2.41` GitHub Release, skipping CUDA 12.8 compilation. Set `KITCHEN_WHEEL_URL` to `source` to force a local compile, or leave empty to fall back automatically if unavailable.
    - Uncheck `INSTALL_AUDIO` if you do not need speech/transcription/SoulX/AuK and want a faster startup.
