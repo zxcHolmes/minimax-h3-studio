@@ -244,6 +244,7 @@ def main() -> int:
         {
             "PYTHONUNBUFFERED": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "MPLBACKEND": "Agg",
             "H3_COMFYUI": str(comfyui_dir),
             "H3_DATA": str(data_dir),
             "H3_WEB_DIST": str(web_dist),

@@ -24,6 +24,7 @@ export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUNBUFFERED=1
 export PYTHONNOUSERSITE=1
 export UV_PYTHON_DOWNLOADS=never
+export MPLBACKEND=Agg
 
 mkdir -p "$H3_LOG_DIR"
 SETUP_START=$(date +%s)
@@ -382,12 +383,16 @@ PY
     log "Reusing existing /opt/audio-cpp"
   fi
 
-  if [[ "$H3_FORCE_REINSTALL" == "1" || ! -d /opt/audio-tools/soulx-singer-svc/.venv || ! -d /opt/audio-tools/auk-flash/.venv ]]; then
-    rm -rf /opt/audio-tools
+  if [[ "$H3_FORCE_REINSTALL" == "1" \
+    || ! -d /opt/audio-tools/soulx-singer-svc/.venv || -f /opt/audio-tools/soulx-singer-svc/.runtime-pending \
+    || ! -d /opt/audio-tools/auk-flash/.venv || -f /opt/audio-tools/auk-flash/.runtime-pending ]]; then
+    if [[ "$H3_FORCE_REINSTALL" == "1" ]]; then
+      rm -rf /opt/audio-tools
+    fi
     log "Installing SoulX and AuK audio-tools runtimes with $STUDIO_PY312..."
     (
       cd "$REPO_ROOT"
-      UV_CACHE_DIR=/tmp/audio-wheel-cache UV_LINK_MODE=hardlink UV_PYTHON_DOWNLOADS=automatic \
+      UV_CACHE_DIR=/tmp/audio-wheel-cache UV_LINK_MODE=hardlink UV_PYTHON_DOWNLOADS=automatic MPLBACKEND=Agg \
         "$STUDIO_PY312" scripts/prepare_audio_tools.py --runtime-only --root /opt/audio-tools
       rm -rf /tmp/audio-wheel-cache
     )
