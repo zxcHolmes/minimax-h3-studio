@@ -134,6 +134,22 @@ if ! command -v uv >/dev/null 2>&1 || [[ "$(uv --version 2>&1)" != *"0.10.12"* ]
 fi
 log "uv version     : $(uv --version)"
 
+# Studio Dockerfile targets Python 3.12 (and audio tools require Python 3.10-3.12).
+# Colab runtimes may ship Python 3.13+, so provision a managed Python 3.12 via uv when needed.
+if python3 -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] <= (3, 12) else 1)'; then
+  STUDIO_PY312=$(command -v python3)
+  log "Runtime Python : $STUDIO_PY312 ($("$STUDIO_PY312" --version 2>&1))"
+else
+  log "System Python is $(python3 --version 2>&1); installing Python 3.12 via uv for Dockerfile parity..."
+  UV_PYTHON_DOWNLOADS=automatic uv python install 3.12
+  STUDIO_PY312=$(UV_PYTHON_DOWNLOADS=automatic uv python find 3.12)
+  mkdir -p /opt/studio-python-bin
+  ln -sf "$STUDIO_PY312" /opt/studio-python-bin/python3
+  ln -sf "$STUDIO_PY312" /opt/studio-python-bin/python
+  export PATH="/opt/studio-python-bin:$PATH"
+  log "Runtime Python : $STUDIO_PY312 ($("$STUDIO_PY312" --version 2>&1))"
+fi
+
 if ! command -v cloudflared >/dev/null 2>&1; then
   log "Downloading cloudflared (linux-amd64)..."
   curl -fsSL --retry 4 --retry-delay 2 \
@@ -345,15 +361,38 @@ log "Linked         : /usr/local/lib/libcublasLt.so -> $cublas_lt"
 step "Step 6/7: Audio runtimes (H3_INSTALL_AUDIO=${H3_INSTALL_AUDIO}) and local paths"
 # ---------------------------------------------------------------------------
 if [[ "$H3_INSTALL_AUDIO" == "1" ]]; then
-  if [[ "$H3_FORCE_REINSTALL" == "1" || ! -d /opt/audio-cpp || ! -d /opt/audio-tools ]]; then
-    rm -rf /opt/audio-cpp /opt/audio-tools
-    log "Running scripts/prepare_docker_runtime.sh audio..."
+  if [[ "$H3_FORCE_REINSTALL" == "1" || ! -d /opt/audio-cpp ]]; then
+    rm -rf /opt/audio-cpp
+    log "Installing audio.cpp CUDA runtime into /opt/audio-cpp..."
     (
       cd "$REPO_ROOT"
-      bash scripts/prepare_docker_runtime.sh audio
+      PYTHONPATH=server:scripts "$STUDIO_PY312" - <<'PY'
+from pathlib import Path
+from audio_releases import RUNTIME_NAME, RUNTIME_SHA256, RUNTIME_URL
+from model_download import fetch_file
+from prepare_audio_runtime import install_runtime
+
+root = Path("/opt/audio-cpp")
+fetch_file([RUNTIME_URL], root / "packages" / RUNTIME_NAME, RUNTIME_SHA256)
+install_runtime(root)
+PY
+      rm -rf /opt/audio-cpp/packages
     )
   else
-    log "Reusing existing /opt/audio-cpp and /opt/audio-tools"
+    log "Reusing existing /opt/audio-cpp"
+  fi
+
+  if [[ "$H3_FORCE_REINSTALL" == "1" || ! -d /opt/audio-tools/soulx-singer-svc/.venv || ! -d /opt/audio-tools/auk-flash/.venv ]]; then
+    rm -rf /opt/audio-tools
+    log "Installing SoulX and AuK audio-tools runtimes with $STUDIO_PY312..."
+    (
+      cd "$REPO_ROOT"
+      UV_CACHE_DIR=/tmp/audio-wheel-cache UV_LINK_MODE=hardlink UV_PYTHON_DOWNLOADS=automatic \
+        "$STUDIO_PY312" scripts/prepare_audio_tools.py --runtime-only --root /opt/audio-tools
+      rm -rf /tmp/audio-wheel-cache
+    )
+  else
+    log "Reusing existing /opt/audio-tools"
   fi
 else
   log "Skipping audio.cpp and audio-tools runtimes (H3_INSTALL_AUDIO=0)"
