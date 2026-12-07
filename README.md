@@ -15,7 +15,7 @@ A self-hosted web studio for [MiniMax-H3](https://huggingface.co/Comfy-Org/MiniM
 - FastVideo's distilled [FastH3](https://huggingface.co/FastVideo/FastVideo-FastH3-Comfy) 8-step checkpoints as a second model group that runs without a LoRA.
 - Weights stay loaded between jobs; jobs run one at a time from a persistent queue.
 - H3 video output is pixel-identical to the official ComfyUI example workflows with the same settings.
-- Deploy the Docker image locally or over SSH, then download the models you use from the Studio sidebar.
+- Deploy the Docker image locally or over SSH, or launch directly on [Google Colab](#google-colab) (with Google AI / Google One Compute Units, optional password login, and a Cloudflare Tunnel), then download the models you use from the Studio sidebar.
 
 On an RTX 4090 (with NVENC), a 5-second clip with sound takes as little as **~11 s at 544p / ~18 s at 768p** (`14.5 s` cached) with **pi-H3 1.5 2-step DWD · sparse**, or **~16 s / ~31 s** (`~14 s / ~28 s` cached) with **larryvrh v4 4-step · sparse + Sol-H3 Fast VAE**; a 15-second clip takes **~42 s at 544p / ~58 s at 768p** with pi-H3 2-step DWD, or **~49 s / ~106 s** with larryvrh 4-step.
 
@@ -120,6 +120,50 @@ Open the Studio URL in Safari and choose **Share → Add to Home Screen**. If Sa
 
 The compact workspace keeps the tools on the left and the composer below the results. Open **Settings** for generation parameters and optional inputs. Press **Enter** in the main prompt to submit or **Shift+Enter** for a newline. New tasks appear at the bottom. Scroll toward the top to load earlier results.
 
+## Google Colab
+
+No local NVIDIA GPU is required. Anyone with a **Google AI / Google One subscription** (which includes monthly Colab Compute Units) or a Colab Pro / Pro+ / Pay-As-You-Go plan can run MiniMax-H3 Studio directly on Google Colab using [`colab/minimax_h3_studio.ipynb`](colab/minimax_h3_studio.ipynb), exposed over HTTPS via a Cloudflare Tunnel and protected by optional password login.
+
+### Recommended Colab GPUs
+
+| Colab GPU | VRAM / Arch | Suitability | Notes |
+|---|---|---|---|
+| **RTX PRO 6000** | 96 GB (`sm_120`, Blackwell) | **Best (Recommended)** | Keeps the full ~42 GB MiniMax-H3 video stack resident in VRAM with native hardware NVFP4 and BF16 support. Fastest choice for video, image, music, audio, and 3D. |
+| **A100** | 40 GB / 80 GB (`sm_80`, Ampere) | **Recommended** | Plenty of VRAM and ~83 GB system RAM for MiniMax-H3 video and all other modes. Automatically falls back to software `libx264` for MP4 encoding (A100 has no NVENC). |
+| **L4 (High-RAM)** | 24 GB (`sm_89`, Ada) | **Supported** | Same architecture as RTX 4090 (`sm_89`); runs image, audio, 3D, and video via DynamicVRAM offloading (slower than A100 / RTX PRO 6000). |
+| **T4** | 16 GB (`sm_75`, Turing) | **Testing only** | Too slow and tight on RAM for MiniMax-H3 video and lacks hardware BF16 Tensor Cores. Useful only for verifying the notebook setup, tunnel, login flow, or lightweight tasks. |
+
+### How to run on Colab
+
+1. **Open the notebook from GitHub** (recommended so you always get the latest version without manual uploads):
+   ```text
+   https://colab.research.google.com/github/<owner>/<repo>/blob/master/colab/minimax_h3_studio.ipynb
+   ```
+   Alternatively, upload [`colab/minimax_h3_studio.ipynb`](colab/minimax_h3_studio.ipynb) to Colab directly.
+2. **Select a GPU runtime**: choose **Runtime → Change runtime type** and select **RTX PRO 6000** or **A100** (enable **High-RAM** if shown).
+3. **Run Cell 1 — Check GPU, RAM, and Disk**: confirms the assigned GPU, driver version, compute capability, RAM, and available local disk space.
+4. **Run Cell 2 — Clone or Update Repository**: set `REPO_URL` to your repository URL and run it. Re-running this cell pulls script and server updates in place without resetting the runtime.
+5. **Run Cell 3 — Install Runtime**: executes [`scripts/colab_setup.sh`](scripts/colab_setup.sh), mirroring the `Dockerfile` (system packages, `cloudflared`, Node 22 frontend build, Python 3.12 via `uv`, headless ComfyUI, PyTorch cu128, `comfy_kitchen`, `audio.cpp`, and audio tools) with live streaming logs saved to `/content/h3-logs/setup.log`.
+   - **Fast prebuilt `comfy_kitchen` install**: leaving `KITCHEN_WHEEL_URL` empty automatically downloads and SHA256-verifies the prebuilt multi-architecture wheel (`75-real;80-real;89;120`, covering T4 / A100 / L4 / RTX PRO 6000) from the repository's `colab-wheels-v0.2.41` GitHub Release, skipping CUDA 12.8 compilation. Set `KITCHEN_WHEEL_URL` to `source` to force a local compile, or leave empty to fall back automatically if unavailable.
+   - Uncheck `INSTALL_AUDIO` if you do not need speech/transcription/SoulX/AuK and want a faster startup.
+6. **Run Cell 4 — Launch Studio + Cloudflare Tunnel**:
+   - Set **`H3_AUTH_PASSWORD`** (strongly recommended before exposing Studio to the public internet).
+   - Keep **`H3_HF_SOURCE`** on `huggingface` (official Hugging Face downloads are fastest from Colab's network).
+   - Optionally provide `HF_TOKEN` for gated Hugging Face repos, or `CF_TUNNEL_TOKEN` for a fixed Named Tunnel hostname (leave empty for an automatic `https://<random>.trycloudflare.com` Quick Tunnel).
+   - Cell 4 waits for `/api/health` to report `ready`, prints the public URL banner, streams live `[studio]` and `[tunnel]` logs, and **stays running in the foreground** to hold the Colab runtime until you click the **Stop** button (`■`).
+7. **Download models in the UI**: open `<public-url>/models`, sign in with `H3_AUTH_PASSWORD`, and download only the models you want to use onto Colab's fast local SSD (`/content/h3-models`).
+8. **Stop and release Compute Units when done**: download any generated files you want to keep (Colab local storage is ephemeral), press **Stop** on Cell 4 for a clean shutdown, and select **Runtime → Disconnect and delete runtime** so Compute Units stop being billed.
+
+If anything fails during setup or startup, run **Cell 5 — Dump Diagnostic Logs** to print GPU info and the tail of `/content/h3-logs/{setup,studio,tunnel}.log`.
+
+### Password protection & remote API access
+
+Authentication is **disabled by default** when `H3_AUTH_PASSWORD` is unset or empty—local and Docker deployments continue to open directly without a login prompt. When `H3_AUTH_PASSWORD` is set:
+
+- Browser users are prompted for the password and receive an `HttpOnly` signed session cookie (automatically marked `Secure` behind HTTPS proxies such as Cloudflare Tunnel), with a **Sign out** button in the header.
+- All `/api/*` endpoints (except `/api/auth/*` and a minimal `/api/health` state check) and all `/files/*` media routes require authentication.
+- External API clients can authenticate directly using `Authorization: Bearer <H3_AUTH_PASSWORD>` (or via `POST /api/auth/login` with cookies).
+
 ## Configuration
 
 The Environment page displays mount configuration. Pass runtime settings to the container with `--env` or use the matching settings in `.env` when running `deploy.sh`. Values already exported in the shell take precedence over `.env`.
@@ -142,6 +186,8 @@ The Environment page displays mount configuration. Pass runtime settings to the 
 | `H3_TLS_HOSTS` | Local addresses and hostname | Extra DNS names or IP addresses for the TLS certificate |
 | `H3_COMFY_ARGS` | `--enable-triton-backend --use-sage-attention` | ComfyUI arguments |
 | `H3_AUDIOCPP_PORT`, `H3_AUDIOCPP_THREADS`, `H3_AUDIOCPP_TIMEOUT`, `H3_AUDIOCPP_INSTANCES` | `8191`, `8`, `1800` seconds, `1` | Loopback audio.cpp port, request threads, timeout and server slots |
+| `H3_AUTH_PASSWORD` | Empty (disabled) | Optional password protecting the Studio UI, `/api/*`, and `/files/*` routes |
+| `H3_HF_SOURCE` | `hf-mirror` | Default Hugging Face download source in Models (`hf-mirror` or `huggingface`) |
 | `HF_TOKEN` | Empty | Token for official Hugging Face downloads |
 
 ## Models
