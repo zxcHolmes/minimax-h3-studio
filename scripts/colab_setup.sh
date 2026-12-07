@@ -10,6 +10,10 @@ H3_DATA="${H3_DATA:-/content/h3-data}"
 H3_MODELS_ROOT="${H3_MODELS_ROOT:-/content/h3-models}"
 H3_LOG_DIR="${H3_LOG_DIR:-/content/h3-logs}"
 H3_CUDA_ARCHS="${H3_CUDA_ARCHS:-auto}"
+H3_KITCHEN_WHEEL_URL="${H3_KITCHEN_WHEEL_URL:-}"
+H3_KITCHEN_RELEASE_TAG="${H3_KITCHEN_RELEASE_TAG:-colab-wheels-v0.2.41}"
+H3_KITCHEN_WHEEL_NAME="${H3_KITCHEN_WHEEL_NAME:-comfy_kitchen-0.2.41-cp312-abi3-linux_x86_64.whl}"
+H3_KITCHEN_WHEEL_SHA256="${H3_KITCHEN_WHEEL_SHA256:-b5648a59b4a21b3fbce9e61a7ce2909d9fa31b3e24dd2157c66731b1134badb1}"
 H3_INSTALL_AUDIO="${H3_INSTALL_AUDIO:-1}"
 H3_BUILD_JOBS="${H3_BUILD_JOBS:-$(nproc)}"
 H3_FORCE_REINSTALL="${H3_FORCE_REINSTALL:-0}"
@@ -67,6 +71,7 @@ log "Log dir        : $H3_LOG_DIR"
 log "Install audio  : $H3_INSTALL_AUDIO"
 log "Build jobs     : $H3_BUILD_JOBS"
 log "Requested arch : $H3_CUDA_ARCHS"
+log "Kitchen wheel  : ${H3_KITCHEN_WHEEL_URL:-'(auto from GitHub Release, fallback to source)'}"
 log "Kernel         : $(uname -a)"
 if [[ -r /etc/os-release ]]; then
   # shellcheck disable=SC1091
@@ -221,6 +226,68 @@ fi
 KITCHEN_INSTALLED=0
 if [[ "$H3_FORCE_REINSTALL" != "1" ]] && /opt/studio-venv/bin/python -c 'import comfy_kitchen' >/dev/null 2>&1; then
   KITCHEN_INSTALLED=1
+fi
+
+resolve_default_kitchen_wheel_url() {
+  local remote repo_url
+  remote=$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)
+  case "$remote" in
+    https://github.com/*)
+      repo_url="${remote%.git}"
+      printf '%s/releases/download/%s/%s\n' "$repo_url" "$H3_KITCHEN_RELEASE_TAG" "$H3_KITCHEN_WHEEL_NAME"
+      ;;
+    git@github.com:*)
+      repo_url="https://github.com/${remote#git@github.com:}"
+      repo_url="${repo_url%.git}"
+      printf '%s/releases/download/%s/%s\n' "$repo_url" "$H3_KITCHEN_RELEASE_TAG" "$H3_KITCHEN_WHEEL_NAME"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+if (( KITCHEN_INSTALLED == 0 )) && [[ "$H3_KITCHEN_WHEEL_URL" != "source" && "$H3_KITCHEN_WHEEL_URL" != "none" ]]; then
+  WHEEL_URL="$H3_KITCHEN_WHEEL_URL"
+  VERIFY_SHA=""
+  if [[ -z "$WHEEL_URL" ]]; then
+    if WHEEL_URL=$(resolve_default_kitchen_wheel_url); then
+      VERIFY_SHA="$H3_KITCHEN_WHEEL_SHA256"
+    fi
+  fi
+  if [[ -n "$WHEEL_URL" ]]; then
+    wheel_name=$(basename "${WHEEL_URL%%\?*}")
+    if [[ "$wheel_name" != *.whl ]]; then
+      wheel_name="$H3_KITCHEN_WHEEL_NAME"
+    fi
+    rm -rf /tmp/kitchen-wheels
+    mkdir -p /tmp/kitchen-wheels
+    log "Downloading prebuilt comfy_kitchen wheel: $WHEEL_URL"
+    if curl -fsSL --retry 4 --retry-delay 2 "$WHEEL_URL" -o "/tmp/kitchen-wheels/${wheel_name}"; then
+      ls -lh "/tmp/kitchen-wheels/${wheel_name}"
+      sha_ok=1
+      if [[ -n "$VERIFY_SHA" ]]; then
+        actual_sha=$(sha256sum "/tmp/kitchen-wheels/${wheel_name}" | awk '{print $1}')
+        if [[ "$actual_sha" != "$VERIFY_SHA" ]]; then
+          log "WARNING: Prebuilt wheel SHA256 mismatch (expected ${VERIFY_SHA}, got ${actual_sha}); falling back to source build."
+          sha_ok=0
+        else
+          log "Verified wheel SHA256: ${actual_sha}"
+        fi
+      fi
+      if (( sha_ok == 1 )); then
+        if uv pip install --no-cache --python /opt/studio-venv/bin/python "/tmp/kitchen-wheels/${wheel_name}"; then
+          KITCHEN_INSTALLED=1
+          log "Installed prebuilt comfy_kitchen wheel (skipped CUDA 12.8 compilation)."
+        else
+          log "WARNING: Prebuilt wheel install failed (possibly Python ABI mismatch); falling back to source build."
+        fi
+      fi
+    else
+      log "WARNING: Failed to download prebuilt wheel; falling back to source build."
+    fi
+    rm -rf /tmp/kitchen-wheels
+  fi
 fi
 
 if (( KITCHEN_INSTALLED == 0 )); then
