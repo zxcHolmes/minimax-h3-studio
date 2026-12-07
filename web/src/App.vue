@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
-import { PhCaretLeft, PhCaretRight, PhFilmSlate, PhSlidersHorizontal } from '@phosphor-icons/vue'
-import { api, navigateToModels } from './api'
+import { PhCaretLeft, PhCaretRight, PhFilmSlate, PhSignOut, PhSlidersHorizontal } from '@phosphor-icons/vue'
+import { api, authEnabled, authRequired, navigateToModels } from './api'
 import { useJobHistory } from './composables/useJobHistory'
 import { COMPACT_WORKSPACE, trackSubmission } from './composables/useGeneration'
 import { voiceInputActive, voiceInputContext } from './composables/useVoiceInput'
@@ -10,6 +10,7 @@ import SavePromptDialog from './components/SavePromptDialog.vue'
 import EnvironmentPage from './components/EnvironmentPage.vue'
 import GenerateForm from './components/GenerateForm.vue'
 import JobCard from './components/JobCard.vue'
+import LoginGate from './components/LoginGate.vue'
 import ModelInventory from './components/ModelInventory.vue'
 import ModeNav from './components/ModeNav.vue'
 import TransportControls from './components/TransportControls.vue'
@@ -82,6 +83,8 @@ watch(mode, async (value) => {
   if (compact.value) showLatest()
 })
 const mesh = ref(null)
+const defaultHfSource = ref('hf-mirror')
+const authChecking = ref(true)
 const resolutions = ref([])
 const groups = ref([])
 const loras = ref([])
@@ -222,20 +225,13 @@ function onFocusChange() {
 }
 
 function onVisible() {
-  if (document.visibilityState === 'visible') refresh()
+  if (document.visibilityState === 'visible' && !authRequired.value) refresh()
 }
 
-onMounted(async () => {
-  window.addEventListener('popstate', syncLocation)
-  media.addEventListener('change', resizeWorkspace)
-  window.visualViewport?.addEventListener('resize', resizeWorkspace)
-  window.visualViewport?.addEventListener('scroll', resizeWorkspace)
-  window.addEventListener('focusin', onFocusChange)
-  window.addEventListener('focusout', onFocusChange)
-  document.addEventListener('visibilitychange', onVisible)
-  resizeWorkspace()
+async function bootstrapWorkspace() {
   try {
     const p = await api.presets()
+    defaultHfSource.value = p.default_hf_source || 'hf-mirror'
     resolutions.value = p.resolutions
     groups.value = p.groups || []
     loras.value = p.loras
@@ -258,8 +254,40 @@ onMounted(async () => {
     speech.value = p.speech || null
     asr.value = p.asr || null
     upscale.value = p.upscale || null
-  } catch { /* refresh() reports offline */ }
-  refresh()
+  } catch { /* refresh() reports offline or authRequired */ }
+  if (!authRequired.value) refresh()
+}
+
+async function onAuthenticated() {
+  authRequired.value = false
+  await bootstrapWorkspace()
+}
+
+async function signOut() {
+  try { await api.logout() } catch { /* ignore network errors */ }
+  authRequired.value = true
+}
+
+onMounted(async () => {
+  window.addEventListener('popstate', syncLocation)
+  media.addEventListener('change', resizeWorkspace)
+  window.visualViewport?.addEventListener('resize', resizeWorkspace)
+  window.visualViewport?.addEventListener('scroll', resizeWorkspace)
+  window.addEventListener('focusin', onFocusChange)
+  window.addEventListener('focusout', onFocusChange)
+  document.addEventListener('visibilitychange', onVisible)
+  resizeWorkspace()
+  try {
+    const state = await api.authStatus()
+    authEnabled.value = !!state.enabled
+    authRequired.value = !!state.enabled && !state.authenticated
+  } catch {
+    authEnabled.value = false
+    authRequired.value = false
+  } finally {
+    authChecking.value = false
+  }
+  if (!authRequired.value) await bootstrapWorkspace()
   clock = setInterval(() => { now.value = Date.now() }, 1000)
 })
 onUnmounted(() => {
@@ -277,7 +305,9 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <LoginGate v-if="!authChecking && authRequired" @authenticated="onAuthenticated" />
   <div
+    v-else-if="!authChecking"
     class="app-shell"
     :class="{ 'keyboard-open': keyboardOpen }"
     :style="{ '--viewport-height': viewportHeight || undefined, '--viewport-top': viewportTop || undefined }"
@@ -293,12 +323,16 @@ onUnmounted(() => {
         <i v-if="status.tone" />
         <span class="status-text" :title="status.text">{{ status.text }}</span>
       </span>
+      <button v-if="authEnabled" class="btn quiet small" type="button" title="Sign out" @click="signOut">
+        <PhSignOut :size="15" />
+        <span>Sign out</span>
+      </button>
     </div>
   </header>
 
   <main class="layout" :class="{ 'models-layout': utilityPage }">
     <ModeNav v-model="mode" :models="modelsPage" :environment="environmentPage" :setup-required="health?.setup_required" @navigate="navigate" />
-    <ModelInventory v-if="modelsPage" class="inventory" :selected="selectedModel" />
+    <ModelInventory v-if="modelsPage" class="inventory" :selected="selectedModel" :default-source="defaultHfSource" />
     <EnvironmentPage v-if="environmentPage" class="inventory" @navigate="navigate" />
     <aside v-show="!utilityPage" class="composer">
       <div class="composer-tools">

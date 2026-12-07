@@ -40,6 +40,7 @@ from model_catalog import (
     upscale_model_info,
 )
 from model_provision import ACTIVE, BUNDLES, DEFAULT_HF_SOURCE, HF_SOURCES, ModelRequired
+from .auth import is_authenticated
 from .environment import require_inference_environment
 from .common import check_models, model_required
 from server_settings import DURATION_RANGE
@@ -50,6 +51,11 @@ log = logging.getLogger("h3")
 async def health(request):
     worker = request.app["worker"]
     settings = request.app["settings"]
+    if settings.auth_password and not is_authenticated(request):
+        return web.json_response(
+            {"state": worker.state, "auth_required": True},
+            headers={"Cache-Control": "no-store"},
+        )
     environment = request.app.get("environment")
     mesh_key = getattr(getattr(worker.engine, "_mesh", None), "key", None)
     return web.json_response(
@@ -111,6 +117,7 @@ async def presets(request):
             tool["on_demand"] = True
     return web.json_response(
         {
+            "default_hf_source": request.app["settings"].hf_source,
             "audio_tools": tools,
             "vision": {
                 "default_model": DEFAULT_VISION_MODEL,
@@ -220,7 +227,8 @@ async def models(request):
 
 
 def model_source(request):
-    source = request.query.get("source", DEFAULT_HF_SOURCE)
+    default_source = request.app["settings"].hf_source or DEFAULT_HF_SOURCE
+    source = request.query.get("source", default_source)
     if source not in HF_SOURCES:
         raise web.HTTPBadRequest(
             text='{"error": "Choose HF Mirror or Hugging Face (official)."}',

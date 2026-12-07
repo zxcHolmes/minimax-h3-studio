@@ -32,6 +32,25 @@ HISTORY_KINDS = {
 JOB_MODES = tuple(mode for modes in HISTORY_KINDS.values() for mode in modes)
 
 
+VALID_HF_SOURCES = ("hf-mirror", "huggingface")
+
+
+def _hf_source(raw):
+    value = (raw or "").strip().lower()
+    if not value:
+        return "hf-mirror"
+    if value not in VALID_HF_SOURCES:
+        raise ValueError(f"H3_HF_SOURCE must be one of {', '.join(VALID_HF_SOURCES)} (got {raw!r})")
+    return value
+
+
+def _auth_password(raw):
+    if raw is None:
+        return None
+    value = raw.strip()
+    return value or None
+
+
 @dataclass(frozen=True)
 class ServerSettings:
     comfyui: Path | None
@@ -50,6 +69,8 @@ class ServerSettings:
     audio_tools_dir: Path | None = None
     comfy_args: tuple = ("--enable-triton-backend", "--use-sage-attention")
     sqlite_dir: Path | None = None
+    auth_password: str | None = None
+    hf_source: str = "hf-mirror"
 
     @classmethod
     def from_env(cls):
@@ -73,6 +94,8 @@ class ServerSettings:
             audio_cpp_instances=int(os.environ.get('H3_AUDIOCPP_INSTANCES', '1')),
             audio_tools_dir=path("H3_AUDIO_TOOLS_DIR"),
             sqlite_dir=path("H3_SQLITE_DIR"),
+            auth_password=_auth_password(os.environ.get("H3_AUTH_PASSWORD")),
+            hf_source=_hf_source(os.environ.get("H3_HF_SOURCE")),
             comfy_args=tuple(
                 shlex.split(
                     os.environ.get(

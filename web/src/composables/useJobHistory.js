@@ -1,5 +1,5 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { api } from '../api'
+import { api, authRequired } from '../api'
 
 const PAGE_SIZE = 24
 const isActive = (job) => job.status === 'queued' || job.status === 'running'
@@ -60,11 +60,19 @@ export function useJobHistory(history, compact, scroller) {
   }
 
   async function refresh() {
+    if (authRequired.value) {
+      clearTimeout(timer)
+      return
+    }
     const version = ++refreshVersion
     clearTimeout(timer)
     try {
       const [h, newest] = await Promise.all([api.health(), fetchPage((page.value - 1) * PAGE_SIZE)])
       if (version !== refreshVersion) return
+      if (h?.auth_required) {
+        authRequired.value = true
+        return
+      }
       health.value = h
       total.value = newest.total
       offline.value = false
@@ -93,10 +101,12 @@ export function useJobHistory(history, compact, scroller) {
           if (nearLatest()) showLatest()
         }
       }
-    } catch {
+    } catch (err) {
       if (version !== refreshVersion) return
+      if (err?.status === 401 || authRequired.value) return
       offline.value = true
     }
+    if (authRequired.value) return
     const active = health.value?.running || health.value?.queued || jobs.value?.some(isActive)
     timer = setTimeout(refresh, active || !ready.value ? 1500 : 8000)
   }
@@ -152,7 +162,14 @@ export function useJobHistory(history, compact, scroller) {
     scroller.value?.scrollIntoView({ behavior: 'smooth' })
   }
 
+  watch(authRequired, (blocked) => {
+    if (blocked) {
+      refreshVersion++
+      clearTimeout(timer)
+    }
+  })
   watch([() => history.value.kind, () => history.value.imageModel, () => history.value.audioModel, compact], () => {
+    if (authRequired.value) return
     historyVersion++
     page.value = 1
     total.value = 0

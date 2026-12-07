@@ -5,12 +5,21 @@ import { api } from '../api'
 import { bytes, organizeModels, progress } from '../modelInventory'
 import ModelFileList from './ModelFileList.vue'
 
-const props = defineProps({ selected: String })
+const props = defineProps({
+  selected: String,
+  defaultSource: { type: String, default: 'hf-mirror' },
+})
 const sourceLabels = { 'hf-mirror': 'HF Mirror', huggingface: 'Hugging Face (official)' }
-const source = ref('hf-mirror')
+let savedSource = ''
 try {
-  if (localStorage.getItem('h3.hfSource') === 'huggingface') source.value = 'huggingface'
+  const stored = localStorage.getItem('h3.hfSource')
+  if (stored && stored in sourceLabels) savedSource = stored
 } catch { /* storage unavailable */ }
+const initialSource = savedSource || (props.defaultSource in sourceLabels ? props.defaultSource : 'hf-mirror')
+const source = ref(initialSource)
+watch(() => props.defaultSource, (value) => {
+  if (!savedSource && value in sourceLabels && source.value !== value) source.value = value
+})
 const models = ref(null)
 const storage = ref(null)
 const storageTotal = computed(() => storage.value ? storage.value.installed_bytes + storage.value.partial_bytes : null)
@@ -93,7 +102,10 @@ async function change(model, action) {
 }
 
 watch(source, (value) => {
-  try { localStorage.setItem('h3.hfSource', value) } catch { /* storage unavailable */ }
+  if (mounted) {
+    savedSource = value
+    try { localStorage.setItem('h3.hfSource', value) } catch { /* storage unavailable */ }
+  }
   clearTimeout(timer)
   if (mounted) refresh()
 })

@@ -17,7 +17,8 @@ if [[ -f .env ]]; then
 fi
 
 runtime_keys=(H3_HOST H3_PORT H3_HTTPS H3_HTTPS_PORT H3_TLS_HOSTS H3_COMFY_ARGS
-  H3_AUDIOCPP_PORT H3_AUDIOCPP_THREADS H3_AUDIOCPP_TIMEOUT H3_AUDIOCPP_INSTANCES HF_TOKEN)
+  H3_AUDIOCPP_PORT H3_AUDIOCPP_THREADS H3_AUDIOCPP_TIMEOUT H3_AUDIOCPP_INSTANCES
+  H3_AUTH_PASSWORD H3_HF_SOURCE HF_TOKEN)
 
 fail() {
   printf '%s\n' "$*" >&2
@@ -100,7 +101,12 @@ import json, os, sqlite3, sys, urllib.request
 from pathlib import Path
 
 port = os.getenv("H3_PORT", "8190")
-with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=4) as response:
+headers = {}
+password = (os.getenv("H3_AUTH_PASSWORD") or "").strip()
+if password:
+    headers["Authorization"] = f"Bearer {password}"
+req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", headers=headers)
+with urllib.request.urlopen(req, timeout=4) as response:
     health = json.load(response)
 if sys.argv[1] == "idle":
     busy = ("running", "queued", "speech_running", "dictating", "model_download_active")

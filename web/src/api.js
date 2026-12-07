@@ -1,13 +1,17 @@
 import { shallowRef } from 'vue'
 
 export const modelRequirement = shallowRef(null)
+export const authRequired = shallowRef(false)
+export const authEnabled = shallowRef(false)
 export const navigateToModels = Symbol('navigateToModels')
 
 async function request(method, url, body, headers) {
   const res = await fetch(url, { method, body, headers })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
+    if (res.status === 401 && url !== '/api/auth/login') authRequired.value = true
     const error = new Error(data.error || `${res.status} ${res.statusText}`)
+    error.status = res.status
     if (data.model_id) {
       error.modelsUrl = data.models_url
       modelRequirement.value = { message: error.message, url: error.modelsUrl }
@@ -18,6 +22,14 @@ async function request(method, url, body, headers) {
 }
 
 export const api = {
+  authStatus: () => request('GET', '/api/auth/status'),
+  login: (password) => request(
+    'POST',
+    '/api/auth/login',
+    JSON.stringify({ password }),
+    { 'Content-Type': 'application/json' },
+  ),
+  logout: () => request('POST', '/api/auth/logout'),
   health: () => request('GET', '/api/health'),
   presets: () => request('GET', '/api/presets'),
   environment: () => request('GET', '/api/environment'),
@@ -34,7 +46,12 @@ export const api = {
     if (audioModel) query.set('audio_model', audioModel)
     if (before) query.set('before', `${before.created_at},${before.id}`)
     const res = await fetch(`/api/jobs?${query}`)
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+    if (!res.ok) {
+      if (res.status === 401) authRequired.value = true
+      const error = new Error(`${res.status} ${res.statusText}`)
+      error.status = res.status
+      throw error
+    }
     const items = await res.json()
     return { items, total: Number(res.headers.get('X-Total-Count') ?? items.length) }
   },
@@ -51,8 +68,11 @@ export const api = {
       method: 'POST', body: new URLSearchParams({ fps }), signal,
     })
     if (!res.ok) {
+      if (res.status === 401) authRequired.value = true
       const data = await res.json().catch(() => ({}))
-      throw new Error(data.error || `${res.status} ${res.statusText}`)
+      const error = new Error(data.error || `${res.status} ${res.statusText}`)
+      error.status = res.status
+      throw error
     }
     return res.blob()
   },
