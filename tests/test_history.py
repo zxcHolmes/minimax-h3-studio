@@ -48,6 +48,18 @@ class HistoryTests(APIAppTestCase):
             response = await self.client.get("/api/jobs?" + query)
             self.assertEqual(response.status, 400)
 
+    async def test_music_history_filters_models_and_includes_legacy_minimax_jobs(self):
+        legacy = self.store.create(mode="t2m", prompt="Legacy")
+        minimax = self.store.create(mode="t2m", prompt="MiniMax", audio_model="minimax-music-3")
+        ace = self.store.create(mode="t2m", prompt="ACE", audio_model="ace-music-v1-flash")
+        for model, expected in (("minimax-music-3", [minimax, legacy]), ("ace-music-v1-flash", [ace])):
+            response = await self.client.get("/api/jobs", params={"kind": "music", "audio_model": model})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["X-Total-Count"], str(len(expected)))
+            self.assertEqual([job["id"] for job in await response.json()], [job["id"] for job in expected])
+        response = await self.client.get("/api/jobs?kind=speech&audio_model=ace-music-v1-flash")
+        self.assertEqual(response.status, 400)
+
     async def test_retired_text_batches_leave_the_queue_and_stay_off_the_api(self):
         pending = self.store.create(mode="llm", prompt="Pending text batch", refs=[])
         completed = self.store.create(mode="llm", prompt="Previous text batch", refs=[])

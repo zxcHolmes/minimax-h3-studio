@@ -27,6 +27,8 @@ const SPANS = { loading: [0, 0], encoding: [0, 0.05], sampling: [0.05, 0.86], de
 const PICTURE_SPANS = { loading: [0, 0], encoding: [0, 0.1], sampling: [0.1, 0.97], decoding: [0.97, 0.99], saving: [0.99, 1] }
 // Music: the text encoder writes the acoustic tokens first, which takes most of the time.
 const MUSIC_SPANS = { loading: [0, 0], composing: [0, 0.72], sampling: [0.72, 0.96], decoding: [0.96, 0.99], saving: [0.99, 1] }
+const ACE_MUSIC_SPANS = { loading: [0, 0], scoring: [0, .25], composing: [.25, .65], sampling: [.65, .93], decoding: [.93, .99], saving: [.99, 1] }
+const MUSIC_STAGES = { scoring: 'Writing the score', sampling: 'Generating audio', decoding: 'Decoding audio' }
 // RelayVSR: one step on every 15th frame, then the Flash decoder writes every frame.
 // Encoding the large output takes about half of the run and reports no progress of its own.
 const UPSCALE_SPANS = { loading: [0, 0], reading: [0, 0.03], upscaling: [0.03, 0.17], decoding: [0.17, 0.46], saving: [0.46, 1] }
@@ -41,6 +43,7 @@ const isSpeech = computed(() => props.job.mode === 'tts')
 const isASR = computed(() => props.job.mode === 'asr')
 const isNativeAudio = computed(() => isSpeech.value || isASR.value)
 const isMusic = computed(() => props.job.mode === 't2m')
+const isAceMusic = computed(() => isMusic.value && props.job.audio_model === 'ace-music-v1-flash')
 const isAudioTool = computed(() => ['cover', 'audio_edit'].includes(props.job.mode))
 const original = ref(false)
 const audioPlayer = ref(null)
@@ -63,7 +66,7 @@ const canSavePrompt = computed(() => !!promptCategoryForMode(props.job.mode) && 
 const overall = computed(() => {
   if (isAudioTool.value) return props.job.progress || 0
   if (isVision.value) return { loading: 0, analyzing: .2, saving: .9 }[props.job.stage] || 0
-  const spans = isCutout.value ? CUTOUT_SPANS : is3D.value ? MESH_SPANS : isPicture.value ? PICTURE_SPANS : isMusic.value ? MUSIC_SPANS
+  const spans = isCutout.value ? CUTOUT_SPANS : is3D.value ? MESH_SPANS : isPicture.value ? PICTURE_SPANS : isMusic.value ? (isAceMusic.value ? ACE_MUSIC_SPANS : MUSIC_SPANS)
     : isUpscale.value ? UPSCALE_SPANS : SPANS
   const span = spans[props.job.stage]
   return span ? span[0] + (span[1] - span[0]) * (props.job.progress || 0) : 0
@@ -156,7 +159,7 @@ onBeforeUnmount(() => observer?.disconnect())
         <div class="state">
           <template v-if="job.status === 'running'">
             <span class="rec"><i />REC</span>
-            <span class="stage">{{ job.stage === 'analyzing' ? 'Analyzing image' : (isCutout && CUTOUT_STAGES[job.stage]) || (is3D && MESH_STAGES[job.stage]) || STAGES[job.stage] || job.stage }}</span>
+            <span class="stage">{{ job.stage === 'analyzing' ? 'Analyzing image' : (isCutout && CUTOUT_STAGES[job.stage]) || (is3D && MESH_STAGES[job.stage]) || (isMusic && MUSIC_STAGES[job.stage]) || STAGES[job.stage] || job.stage }}</span>
             <span class="track" :class="{ indeterminate: isNativeAudio }"><span :style="{ transform: `scaleX(${overall})` }" /></span>
           </template>
           <span v-else-if="job.status === 'queued'" class="stage">Queued, #{{ job.queue_position }}</span>
@@ -191,6 +194,7 @@ onBeforeUnmount(() => observer?.disconnect())
       <p v-if="job.models" class="models mono" :title="[job.models.unet, job.models.lora, job.models.vae].filter(Boolean).join('\n')">
         {{ shortModel(job.models.unet) }}<template v-if="job.models.lora"> + {{ shortModel(job.models.lora) }}<template v-if="(job.models.lora_strength ?? 1) !== 1"> ×{{ job.models.lora_strength }}</template></template><template v-if="job.sampler"> · {{ job.models.sampler }}</template><template v-if="job.steps"> · {{ job.models.steps }} steps</template><template v-if="job.models.dwd || job.models.vae === 'DWD'"> · DWD</template><template v-else-if="job.video_vae === 'sol' || job.models.vae?.includes('sol_vae')"> · Sol VAE</template>
       </p>
+      <p v-if="isAceMusic" class="models">Model by <a href="https://acemusic.ai" target="_blank" rel="noopener">ACE Music</a>.</p>
 
       <details v-if="job.status === 'failed' && job.error" class="error">
         <summary>Show error</summary>

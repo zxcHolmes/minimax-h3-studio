@@ -9,7 +9,7 @@ A self-hosted web studio for [MiniMax-H3](https://huggingface.co/Comfy-Org/MiniM
 - **Select by Prompt** with [WeVisOne-VL](https://huggingface.co/Comfy-Org/WeVisOne-VL) finds or cuts out specific objects in an image.
 - **Image to 3D** with [Pixal3D](https://huggingface.co/Comfy-Org/Pixal3D) and [TRELLIS.2](https://huggingface.co/Comfy-Org/TRELLIS.2): a single image becomes a textured GLB, with interactive rotation/zoom and download.
 - **Speech and transcription** through native [audio.cpp](https://github.com/0xShug0/audio.cpp) CUDA server: Qwen3-TTS, VoxCPM2 and OmniVoice for generation/cloning/design; Qwen3-ASR for uploaded audio/video transcription and supported subtitle exports.
-- **Music generation** with [MiniMax Music 3](https://huggingface.co/Comfy-Org/MiniMax-Music-3): songs up to 5 minutes from a caption and lyrics.
+- **Music generation** with [MiniMax Music 3](https://huggingface.co/Comfy-Org/MiniMax-Music-3) or [ACE Music](https://acemusic.ai) v1 Flash, from a caption and optional lyrics.
 - **Upscaling** finished videos 2× with [RelayVSR](https://huggingface.co/Comfy-Org/RelayVSR), keeping their sound.
 - **Guide audio** for video jobs: anchor a slice of a song or recording as the shot's soundtrack, so singing, speech and motion follow it (music videos, lip sync).
 - FastVideo's distilled [FastH3](https://huggingface.co/FastVideo/FastVideo-FastH3-Comfy) 8-step checkpoints as a second model group that runs without a LoRA.
@@ -27,7 +27,7 @@ Studio runs in Docker on an x86-64 Linux machine with an NVIDIA GPU. The GPU hos
 
 The image compiles CUDA kernels for RTX 40 series GPUs (compute capability 8.9) by default. Set `--build-arg CUDA_ARCHS` with the target GPU capability without the dot when building for another GPU, such as `86` for RTX 30 series. When using `deploy.sh`, set `H3_CUDA_ARCHS` instead.
 
-The Docker build tracks upstream ComfyUI (`738cdaa3`, post-`v0.47.0`, which natively includes BiRefNet v2, WeVisOne-VL, Sol-H3-VAE, and the MiniMax-H3 hooks required by `ComfyUI-piFlow`) in a dedicated build stage (`scripts/prepare_comfy_runtime.sh`) so upgrading ComfyUI never invalidates the CUDA `comfy_kitchen` or audio runtime caches.
+The Docker build tracks upstream ComfyUI (`35415aed`, post-`v0.48.0`, with native ACE Music v1 Flash support and its low-VRAM fix) in a dedicated build stage (`scripts/prepare_comfy_runtime.sh`) so upgrading ComfyUI never invalidates the CUDA `comfy_kitchen` or audio runtime caches.
 
 ### Quick start
 
@@ -122,7 +122,7 @@ The compact workspace keeps the tools on the left and the composer below the res
 
 ## Google Colab
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zxcHolmes/minimax-h3-studio/blob/master/colab/minimax_h3_studio.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/)
 
 No local NVIDIA GPU is required. Anyone with a **Google AI / Google One subscription** (which includes monthly Colab Compute Units) or a Colab Pro / Pro+ / Pay-As-You-Go plan can run MiniMax-H3 Studio directly on Google Colab using [`colab/minimax_h3_studio.ipynb`](colab/minimax_h3_studio.ipynb), exposed over HTTPS via a Cloudflare Tunnel and protected by optional password login.
 
@@ -137,10 +137,10 @@ No local NVIDIA GPU is required. Anyone with a **Google AI / Google One subscrip
 
 ### How to run on Colab
 
-1. **Open the notebook directly in Colab** by clicking the **Open in Colab** badge above (or opening [`colab/minimax_h3_studio.ipynb`](https://colab.research.google.com/github/zxcHolmes/minimax-h3-studio/blob/master/colab/minimax_h3_studio.ipynb) directly from GitHub so you always get the latest version without manual uploads).
+1. **Open the notebook in Colab**. Click **Open in Colab**, paste the GitHub URL for this repository or its [`colab/minimax_h3_studio.ipynb`](colab/minimax_h3_studio.ipynb) file, and select the notebook.
 2. **Select a GPU runtime**: choose **Runtime → Change runtime type** and select **RTX PRO 6000** or **A100** (enable **High-RAM** if shown).
 3. **Run Cell 1 — Check GPU, RAM, and Disk**: confirms the assigned GPU, driver version, compute capability, RAM, and available local disk space.
-4. **Run Cell 2 — Clone or Update Repository**: clones the repository (pre-filled with the repository URL). Re-running this cell pulls script and server updates in place without resetting the runtime.
+4. **Run Cell 2 — Clone or Update Repository**. Enter the repository's Git clone URL on the first run. Re-running this cell pulls updates into the existing checkout.
 5. **Run Cell 3 — Install Runtime**: executes [`scripts/colab_setup.sh`](scripts/colab_setup.sh), mirroring the `Dockerfile` (system packages, `cloudflared`, Node 22 frontend build, Python 3.12 via `uv`, headless ComfyUI, PyTorch cu128, `comfy_kitchen`, `audio.cpp`, and audio tools) with live streaming logs saved to `/content/h3-logs/setup.log`.
    - **Fast prebuilt `comfy_kitchen` install**: leaving `KITCHEN_WHEEL_URL` empty automatically downloads and SHA256-verifies the prebuilt multi-architecture wheel (`75-real;80-real;89;120`, covering T4 / A100 / L4 / RTX PRO 6000) from the repository's `colab-wheels-v0.2.41` GitHub Release, skipping CUDA 12.8 compilation. Set `KITCHEN_WHEEL_URL` to `source` to force a local compile, or leave empty to fall back automatically if unavailable.
    - Uncheck `INSTALL_AUDIO` if you do not need speech/transcription/SoulX/AuK and want a faster startup.
@@ -257,7 +257,8 @@ The models are under their own licenses (MiniMax-H3 Community License for the ba
 | Picture / Ming Image 0.2 Design | 12-step Design int8 | prompt; optional input images for editing (up to 8) |
 | Image / Remove background | BiRefNet v2 | one image; outputs a transparent PNG |
 | Image / Select by Prompt | WeVisOne-VL (2B / 4B INT8) | one image and a query; outputs object coordinates or transparent cutouts |
-| Music | MiniMax Music 3 | caption, optional lyrics, maximum length (no video) |
+| MiniMax Music 3 | MiniMax Music 3 | caption, optional lyrics, maximum length up to 5 min |
+| ACE Music v1 Flash | ACE Music v1 Flash | caption, optional lyrics, maximum length up to 10 min |
 | Image to 3D | Pixal3D or TRELLIS.2 (INT8 / BF16) | one image; textured GLB output |
 
 Prompts are edited in three sections: picture, sound and music. Reference mode builds the official ref2va prompt layout (subject definitions, summary, retention) from the images and their descriptions; refer to them as `<Subject 1>`, `<Subject 2>`... Switch to the raw prompt view to see or edit the full text. Job cards show the first lines of the prompt; long prompts expand with Show more.
@@ -339,9 +340,18 @@ Reference mode used to offer the lightx2v ref2v 4-step LoRAs on the ref2va base;
 
 **Guide audio**: any video job can take an audio file and a start time. The slice of the audio as long as the shot is anchored as its soundtrack from frame 0 (ComfyUI's `MiniMaxH3AddGuide`), and the model generates the picture to match: singers sing along, motion follows the beat. In the measured shots the clip's audio envelope correlates 0.92–0.99 with the song slice. A finished song's **Video** button puts it into the form as guide audio. For a music video, cut the song into shots whose lengths are on the frame grid (124, 141, 158, ... frames), give each shot its start time in the song, and lay the original song under the assembled video.
 
-**Music** uses MiniMax Music 3 (int8 DiT and text encoder) with the settings of the ComfyUI template: the text encoder writes the acoustic tokens from the caption and lyrics (cfg 1.7, top-k 50), then 30 euler steps at cfg 1.7 and a tiled VAE decode; the result is saved as mp3 (V0). Write the caption in three parts (Global Metadata: genre, BPM, key, mood; Vocal Details; Arrangement); lyrics take section tags such as `[Verse]`, `[Chorus]`, `[Instrumental]`, and an empty lyrics field gives an instrumental. The length is a maximum from 10 s to 5 min; the model may end the song earlier. A 60 s song takes about 100 s on a 4090 (about 70 s writing the acoustic tokens, 28 s sampling); time grows with the actual length, roughly 1.3 s per second of music plus 20 s. The first music job also loads the models; they stay resident next to the video and picture models. The form estimates how long the lyrics need and warns, with a one-click fix, when the maximum length would cut the song off.
+The Audio menu has separate **MiniMax Music 3** and **ACE Music v1 Flash** entries with their own drafts and song history. Both accept a caption describing the style, vocals, and arrangement. Add optional lyrics with section tags such as `[Verse]` and `[Chorus]`, or leave them empty for an instrumental. The length is a maximum and the model can finish earlier. Both models write V0 MP3 files and use the Studio GPU queue.
 
-![Music mode with lyrics and the length warning](doc/screenshots/music.webp)
+- **MiniMax Music 3** is the default and accepts a maximum length of 10–300 seconds. The caption and lyrics can each contain up to 20,000 characters. It follows the ComfyUI template with 30 Euler steps at CFG 1.7 and tiled decoding.
+- **ACE Music v1 Flash** accepts a maximum length of 10–600 seconds and a 4,096-character input including the caption, lyrics, and prompt headers. The [ComfyUI template](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/audio_ace_music_flash.json) generates an ABC score and a YAML plan, then uses 15 AB3 steps at CFG 1 and decodes 48 kHz stereo audio. Download the 6.92 GB INT8 checkpoint from **Models → ACE Music v1 Flash** or run `python scripts/prepare_models.py --only ace-music-v1-flash` from the Studio runtime.
+
+See the [ACE Music v1 Flash prompting guide](doc/ace-music-v1-flash-guide.md) for Studio settings, example prompts, and a review of the sample music jobs.
+
+ACE Music v1 Flash weights are covered by the [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE). The license requires attribution and has separate terms for commercial use and hosted music-generation services.
+
+On an existing Colab runtime, rerun setup with `H3_FORCE_REINSTALL=1` and `H3_FORCE_FRONTEND_BUILD=1` to pick up the updated ComfyUI and music forms.
+
+![ACE Music v1 Flash showing the shared text budget and maximum length range](doc/screenshots/music.webp)
 
 ### Song covers and audio editing
 
@@ -506,7 +516,7 @@ See **[the complete API guide](doc/api.md)** for every model's parameters and cu
 
 A picture job sends `kind=image`, `image_model` (`moss`, `flux-klein-4b`, `qwen-image-21-turbo`, `ming-image-02-design`), `prompt`, `aspect_ratio` and optional `seed`. Klein, Qwen and Ming accept input images for editing. Qwen and Ming use `aspect_ratio=image` for edits. The finished job has `picture_url`.
 
-A music job sends `kind=music` with `prompt` (the caption), `lyrics` (optional), `duration` (maximum length, 10–300 s, default 120) and `seed` (optional). The finished job has `audio_url`; `result.seconds` is the actual length.
+A music job sends `kind=music` with `prompt` (the caption) and optional `lyrics`, `duration`, `seed`, and `audio_model`. Choose `minimax-music-3` (the default, 10–300 s) or `ace-music-v1-flash` (10–600 s). The default maximum length is 120 s. Use `GET /api/jobs?kind=music&audio_model=…` to list one model's songs. A finished job reports its MP3 in `audio_url` and its actual length in `result.seconds`.
 
 An upscale job (mode `upscale`) has `source` (the source job's id), `upscaler`, `preset` (the target) and the source's prompt; the finished job has its own `video_url`.
 

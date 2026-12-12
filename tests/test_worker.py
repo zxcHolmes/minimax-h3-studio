@@ -51,7 +51,7 @@ class WorkerTests(APIAppTestCase):
         for mode, method, result_column, folder, extra in (
             ("t2v", "generate", "video", self.settings.videos, {}),
             ("t2i", "generate_image", "picture", self.settings.pictures, {}),
-            ("t2m", "generate_music", "audio", self.settings.music, {}),
+            ("t2m", "generate_music", "audio", self.settings.music, {"audio_model": "ace-music-v1-flash"}),
             (
                 "i23d",
                 "generate_3d",
@@ -93,6 +93,8 @@ class WorkerTests(APIAppTestCase):
                 "model_3d": "model_path",
             }[result_column]
             self.assertEqual(args[path_key], folder / result[result_column])
+            if mode == "t2m":
+                self.assertEqual(args["audio_model"], extra["audio_model"])
             self.assertIsNone(worker.running_id)
         engine.generate_music.side_effect = Canceled()
         job = self.store.create(mode="t2m", prompt="cancel", seed=42)

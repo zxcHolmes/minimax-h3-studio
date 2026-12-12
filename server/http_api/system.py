@@ -17,12 +17,14 @@ from vision_models import MODELS as VISION_MODELS, TASKS as VISION_TASKS
 from model_catalog import (
     ASPECT_RATIOS,
     DEFAULT_LORAS,
+    DEFAULT_MUSIC_MODEL,
     GROUPS,
     LORAS,
     LORA_STRENGTH_RANGE,
     MAX_REFS,
     MAX_REF_VIDEOS,
     MUSIC_DURATION_RANGE,
+    MUSIC_MODELS,
     REF_VIDEO_RESOLUTIONS,
     RESOLUTIONS,
     SAMPLERS,
@@ -43,7 +45,7 @@ from model_provision import ACTIVE, BUNDLES, DEFAULT_HF_SOURCE, HF_SOURCES, Mode
 from .auth import is_authenticated
 from .environment import require_inference_environment
 from .common import check_models, model_required
-from server_settings import DURATION_RANGE
+from server_settings import DURATION_RANGE, MAX_PROMPT
 
 log = logging.getLogger("h3")
 
@@ -71,7 +73,7 @@ async def health(request):
                 label
                 for attr, label in (
                     ("_picture_models", IMAGE_MODELS.get(getattr(worker.engine, "_picture_model", None), {}).get("label", "Picture model")),
-                    ("_music", "MiniMax Music 3"),
+                    ("_music", MUSIC_MODELS[getattr(worker.engine, "_music_model", None) or DEFAULT_MUSIC_MODEL]["label"]),
                     ("_background", "BiRefNet v2"),
                     ("_vision", "WeVisOne-VL"),
                     ("_relayvsr", "RelayVSR"),
@@ -198,6 +200,13 @@ async def presets(request):
                 "duration_range": MUSIC_DURATION_RANGE,
                 "default_duration": 120,
                 "models": music_model_info(),
+                "default_model": DEFAULT_MUSIC_MODEL,
+                "field_limit": MAX_PROMPT,
+                "choices": [
+                    {"id": key, "label": model["label"], "duration_range": model["duration_range"],
+                     "prompt_limit": model.get("prompt_limit"), "models": music_model_info(key)}
+                    for key, model in MUSIC_MODELS.items()
+                ],
             },
             "upscale": {
                 "targets": upscale_targets(),

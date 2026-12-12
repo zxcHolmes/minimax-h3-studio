@@ -6,6 +6,8 @@ import threading
 import time
 import uuid
 
+from model_catalog import DEFAULT_MUSIC_MODEL
+
 COLUMNS = (
     "id", "status", "mode", "preset", "prompt", "width", "height", "duration", "seed",
     "image", "video", "thumb", "stage", "progress", "error", "result",
@@ -82,7 +84,10 @@ class JobStore:
             clauses.append("COALESCE(image_model, 'moss') = ?")
             params.append(image_model)
         if audio_model is not None:
-            clauses.append("audio_model = ?")
+            if audio_model == DEFAULT_MUSIC_MODEL:
+                clauses.append("(audio_model = ? OR (mode = 't2m' AND audio_model IS NULL))")
+            else:
+                clauses.append("audio_model = ?")
             params.append(audio_model)
         return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
 

@@ -6,10 +6,10 @@ export const COMPACT_WORKSPACE = '(max-width: 960px)'
 export const trackSubmission = Symbol('trackSubmission')
 
 // Each model family owns its draft; migrate the original combined form once.
-export function useDraft(kind, defaults) {
+export function useDraft(kind, defaults, { migrateLegacy = true } = {}) {
   const key = `h3.form.${kind}`
   let saved = {}
-  try { saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem('h3.form.v2')) || {} } catch { /* private mode */ }
+  try { saved = JSON.parse(localStorage.getItem(key) || (migrateLegacy ? localStorage.getItem('h3.form.v2') : null)) || {} } catch { /* private mode */ }
   const draft = reactive(Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, saved[k] ?? v])))
   watch(draft, () => { try { localStorage.setItem(key, JSON.stringify(draft)) } catch { /* quota */ } })
   return draft

@@ -7,6 +7,7 @@ from mesh_models import PIXAL3D, mesh_model_info
 from vision_models import MODELS as VISION_MODELS
 
 from model_catalog import (
+    DEFAULT_MUSIC_MODEL,
     LORAS,
     model_info,
     image_model_info,
@@ -72,7 +73,8 @@ def job_view(job, positions):
         view["image_model"] = job["image_model"] or "moss"
         view["models"] = stored or image_model_info(view["image_model"], editing=job["mode"] == "i2i")
     elif job["mode"] == "t2m":
-        view["models"] = stored or music_model_info()
+        view["audio_model"] = job["audio_model"] or DEFAULT_MUSIC_MODEL
+        view["models"] = stored or music_model_info(view["audio_model"])
     elif job["mode"] == "upscale":
         view["models"] = stored or upscale_model_info(job["upscaler"], job["preset"])
     else:

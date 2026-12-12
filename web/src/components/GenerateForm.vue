@@ -26,13 +26,14 @@ const child = ref(null)
 const familyProps = computed(() => {
   const { picture, background, vision, music, mesh, speech, asr, audioTools, ready, ...video } = props
   if (forms[current.value.family] === AudioToolForm) return { tool: current.value.id, config: audioTools?.[current.value.id], ready }
+  if (current.value.family === 'music') return { music, ready, audioModel: current.value.audioModel }
   if (current.value.family === 'speech') return { speech, ready, audioModel: current.value.audioModel }
   if (current.value.family === 'asr') return { asr, ready, audioModel: current.value.audioModel }
   if (current.value.family === 'background') return { config: background, ready }
   if (current.value.family === 'vision') return { config: vision, ready }
   return current.value.family === 'video' ? { ...video, ready, mode: mode.value }
     : current.value.family === 'picture' ? { picture, aspects: props.aspects, ready, imageModel: current.value.imageModel }
-      : current.value.family === 'music' ? { music, ready } : { mesh, ready }
+      : { mesh, ready }
 })
 async function route(targetMode, method, job, options) {
   mode.value = targetMode
@@ -40,6 +41,7 @@ async function route(targetMode, method, job, options) {
   return child.value?.[method]?.(job, options)
 }
 function reuse(job, options) {
+  if (job.mode === 't2m') return route(audioMode(job.audio_model, 'music'), 'reuse', job, options)
   const mode = job.mode === 'tts' ? audioMode(job.audio_model) : job.mode === 'asr' ? audioMode(job.audio_model, 'asr') : ['t2i', 'i2i'].includes(job.mode) ? imageMode(job.image_model) : job.mode === 'fl2v' ? 'i2v' : job.mode
   return route(mode, 'reuse', job, options)
 }
@@ -61,7 +63,7 @@ defineExpose({
 </script>
 <template>
   <div class="form-heading">
-    <h2>{{ current.label }}</h2><span class="mono">{{ current.model }}</span>
+    <h2>{{ current.label }}</h2><span v-if="current.model" class="mono">{{ current.model }}</span>
   </div>
   <KeepAlive>
     <component :is="forms[current.family]" :key="current.imageModel || current.audioModel || current.family" ref="child" v-bind="familyProps" @update:mode="mode = $event" @created="emit('created', $event)" />

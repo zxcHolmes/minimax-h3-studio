@@ -3,7 +3,7 @@
 from aiohttp import web
 from functools import partial
 import random
-from model_catalog import MUSIC_DURATION_RANGE, RESOLUTIONS
+from model_catalog import RESOLUTIONS
 from server_settings import DURATION_RANGE, MAX_PROMPT, MAX_SEED
 from job_views import job_view, queue_positions
 from .environment import require_inference_environment
@@ -60,9 +60,8 @@ def common_fields(form):
         duration = float(form.get("duration") or (120 if kind == "music" else 5))
     except ValueError:
         raise ValueError("duration must be a number")
-    duration_range = MUSIC_DURATION_RANGE if kind == "music" else DURATION_RANGE
-    if not duration_range[0] <= duration <= duration_range[1]:
-        raise ValueError(f"duration must be within {duration_range}")
+    if kind != "music" and not DURATION_RANGE[0] <= duration <= DURATION_RANGE[1]:
+        raise ValueError(f"duration must be within {DURATION_RANGE}")
     raw_seed = (form.get("seed") or "").strip()
     seed = (
         int(raw_seed) % MAX_SEED

@@ -258,6 +258,32 @@ MUSIC = {
     "overlap": 64,
 }
 MUSIC_DURATION_RANGE = (10, 300)
+DEFAULT_MUSIC_MODEL = "minimax-music-3"
+ACE_MUSIC_MODEL = "ace-music-v1-flash"
+ACE_MUSIC_REPO = "Comfy-Org/ACE-Music-V1-Flash"
+ACE_MUSIC_REVISION = "2af5ac7828712fb1cffb6aece3b57726e5cb9e3d"
+ACE_MUSIC_CHECKPOINT = "ace_music_v1_flash_int8_convrot.safetensors"
+ACE_MUSIC_SHA256 = "488199ccb20e60b094a89b4f0a1e3a1d490a474e82eafe81ccb7c8baaa7fa71f"
+ACE_MUSIC_SIZE = 6916029163
+MUSIC_MODELS = {
+    DEFAULT_MUSIC_MODEL: {
+        **MUSIC,
+        "label": "MiniMax Music 3",
+        "unet": MUSIC_UNET,
+        "text_encoder": MUSIC_CLIP,
+        "duration_range": MUSIC_DURATION_RANGE,
+    },
+    ACE_MUSIC_MODEL: {
+        "label": "ACE Music v1 Flash",
+        "unet": ACE_MUSIC_CHECKPOINT,
+        "duration_range": (10, 600),
+        "steps": 15,
+        "cfg": 1.0,
+        "sampler": "ab3",
+        "scheduler": "simple",
+        "prompt_limit": 4096,
+    },
+}
 
 # Upscaling finished videos: RelayVSR with the settings of the workflow attached to ComfyUI's PR #17511: the source goes in at its native
 # size and the checkpoint decides the factor. One euler step on every 15th frame, then the Flash decoder restores
@@ -366,15 +392,19 @@ def model_info(lora, strength=1.0, sampler=None, steps=None, video_vae=None):
     }
 
 
-def music_model_info():
+def music_model_info(key=DEFAULT_MUSIC_MODEL):
+    model = MUSIC_MODELS.get(key)
+    if model is None:
+        return None
     return {
-        "unet": MUSIC_UNET,
+        "label": model["label"],
+        "unet": model["unet"],
         "lora": None,
         "lora_strength": None,
-        "steps": MUSIC["steps"],
-        "sampler": MUSIC["sampler"],
-        "cfg": MUSIC["cfg"],
-        "text_encoder": MUSIC_CLIP,
+        "steps": model["steps"],
+        "sampler": model["sampler"],
+        "cfg": model["cfg"],
+        "text_encoder": model.get("text_encoder"),
     }
 
 

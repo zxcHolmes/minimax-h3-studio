@@ -31,7 +31,7 @@ class H3Engine:
         self._video_cond_cache = OrderedDict()
         self._moss = None
         self._picture_model = self._picture_models = None
-        self._music = None
+        self._music = self._music_model = None
         self._relayvsr = None
         self._mesh = None
         self._background = None
@@ -154,6 +154,7 @@ class H3Engine:
                 dwd_head.DWD_PIXELS.clear()
         self.base = self.unet = self.family = None
         self._moss = self._music = self._relayvsr = self._mesh = None
+        self._music_model = None
         self._background = None
         self._vision = None
         self._picture_model = self._picture_models = None
@@ -356,11 +357,12 @@ class H3Engine:
         )
 
     def generate_music(
-        self, *, caption, lyrics, duration, seed, audio_path, on_progress
+        self, *, audio_model, caption, lyrics, duration, seed, audio_path, on_progress
     ):
-        self._prepare_task(("music",))
+        self._prepare_task(("music", audio_model))
         return music.generate_music(
             self,
+            audio_model=audio_model,
             caption=caption,
             lyrics=lyrics,
             duration=duration,

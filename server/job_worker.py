@@ -10,7 +10,7 @@ from engine_errors import Canceled, MemoryPressure, QueueBusy
 from runtime_memory import is_memory_error
 from job_views import job_strength
 from audio_tools_catalog import TOOLS
-from model_catalog import RELAYVSR_MODELS
+from model_catalog import DEFAULT_MUSIC_MODEL, RELAYVSR_MODELS
 
 log = logging.getLogger("h3")
 
@@ -366,6 +366,7 @@ class Worker(threading.Thread):
             if job["mode"] == "t2m":
                 audio = f"{job_id}.mp3"
                 result = self.engine.generate_music(
+                    audio_model=job["audio_model"] or DEFAULT_MUSIC_MODEL,
                     caption=job["prompt"],
                     lyrics=job["lyrics"] or "",
                     duration=job["duration"],

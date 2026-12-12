@@ -11,7 +11,8 @@ export const generationModes = [
   { id: 'ming-image-02-design', family: 'picture', imageModel: 'ming-image-02-design', group: 'IMAGE', label: 'Ming Image 0.2 Design', model: '12-step · Generate & edit', hint: '12-step · Generate & edit', short: 'MI', icon: PhImage },
   { id: 'remove_background', family: 'background', group: 'IMAGE', label: 'Remove background', model: 'BiRefNet v2', icon: PhScissors },
   { id: 'vision', family: 'vision', group: 'IMAGE', label: 'Select by Prompt', model: 'WeVisOne-VL', icon: PhUserFocus },
-  { id: 't2m', family: 'music', group: 'AUDIO', label: 'Compose music', model: 'MiniMax Music 3', icon: PhMusicNotes },
+  { id: 't2m', family: 'music', audioModel: 'minimax-music-3', group: 'AUDIO', label: 'MiniMax Music 3', icon: PhMusicNotes },
+  { id: 'ace-music-v1-flash', family: 'music', audioModel: 'ace-music-v1-flash', group: 'AUDIO', label: 'ACE Music v1 Flash', icon: PhMusicNotes },
   { id: 'cover', family: 'cover', group: 'AUDIO', label: 'Cover song', model: 'SoulX-Singer-SVC', icon: PhMicrophoneStage },
   { id: 'audio_edit', family: 'audio_edit', group: 'AUDIO', label: 'Edit audio', model: 'AuK-Flash', icon: PhWaveform },
   { id: 'speech-qwen3_tts', family: 'speech', audioModel: 'qwen3_tts', group: 'SPEECH', label: 'Qwen3-TTS', model: '1.7B · Generate / clone / design', short: 'QT', icon: PhMicrophone },
@@ -48,6 +49,7 @@ export function imageMode(model = 'moss') {
 export function historyForMode(mode) {
   const current = generationModes.find((m) => m.id === mode) || generationModes[0]
   const history = historyTypes[current.family]
+  if (current.family === 'music') return { ...history, audioModel: current.audioModel, label: `${current.label} songs` }
   if (current.audioModel) return { ...history, audioModel: current.audioModel, label: `${current.label} ${current.family === 'speech' ? 'speech' : 'transcripts'}` }
   return current.family === 'picture'
     ? { ...history, imageModel: current.imageModel, label: `${current.label} pictures` }
@@ -55,5 +57,6 @@ export function historyForMode(mode) {
 }
 
 export function audioMode(model, family = 'speech') {
-  return generationModes.find((m) => m.family === family && m.audioModel === model)?.id || `${family}-${family === 'speech' ? 'qwen3_tts' : 'qwen3_asr'}`
+  const fallback = { speech: 'speech-qwen3_tts', asr: 'asr-qwen3_asr', music: 't2m' }
+  return generationModes.find((m) => m.family === family && m.audioModel === model)?.id || fallback[family]
 }

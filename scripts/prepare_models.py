@@ -3,7 +3,7 @@
 
 The file list comes from server/model_catalog.py (base DiTs, text encoder, VAEs and
 every entry in LORAS, including FastH3 bases, plus the image_models.py catalog,
-MiniMax Music 3 and upscalers), mesh_models.py for image to 3D, and audio_catalog.py for native speech/ASR,
+music models and upscalers), mesh_models.py for image to 3D, and audio_catalog.py for native speech/ASR,
 so adding a LoRA there is enough for it to be prepared.
 Run it in the Studio container to use the configured model mounts.
 
@@ -26,6 +26,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "server"))
 
 from model_catalog import (  # noqa: E402
+    ACE_MUSIC_CHECKPOINT,
+    ACE_MUSIC_MODEL,
+    ACE_MUSIC_REPO,
+    ACE_MUSIC_REVISION,
+    ACE_MUSIC_SHA256,
     AUDIO_VAE,
     CLIP,
     LORAS,
@@ -67,6 +72,7 @@ GROUPS = (
     "fasth3",
     "image",
     "music",
+    ACE_MUSIC_MODEL,
     "relayvsr",
     PIXAL3D,
     "trellis2",
@@ -89,9 +95,14 @@ VISION_CHECKSUMS = {model["file"]: model["sha256"] for model in vision.MODELS.va
 CHECKSUMS = (
     IMAGE_CHECKSUMS | AUDIO_CHECKSUMS | LORA_CHECKSUMS | RELAYVSR_CHECKSUMS
     | BACKGROUND_CHECKSUMS | MESH_CHECKSUMS | VISION_CHECKSUMS
-    | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SHA256}
+    | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SHA256, ACE_MUSIC_CHECKPOINT: ACE_MUSIC_SHA256}
 )
-REPO_REVISIONS = {background.REPO: background.REVISION, TRELLIS_REPO: TRELLIS_REVISION, vision.REPO: vision.REVISION}
+REPO_REVISIONS = {
+    background.REPO: background.REVISION,
+    TRELLIS_REPO: TRELLIS_REVISION,
+    vision.REPO: vision.REVISION,
+    ACE_MUSIC_REPO: ACE_MUSIC_REVISION,
+}
 
 
 def manifest():
@@ -146,6 +157,7 @@ def manifest():
             MUSIC_CLIP,
         ),
         ("music", MUSIC_REPO, f"vae/{MUSIC_VAE}", "vae", MUSIC_VAE),
+        (ACE_MUSIC_MODEL, ACE_MUSIC_REPO, f"checkpoints/{ACE_MUSIC_CHECKPOINT}", "checkpoints", ACE_MUSIC_CHECKPOINT),
     ]
     for files in RELAYVSR_MODELS.values():
         items += [

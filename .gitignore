@@ -37,3 +37,4 @@ test
 .model-download.env*
 
 /.studio/
+local

@@ -114,6 +114,33 @@ class ModelProvisionTest(APIAppTestCase):
             first = (await response.json())["files"][0]
             self.assertRegex(first["download_url"], rf"^https://{re.escape(host)}/Soul-AILab/SoulX-Singer/resolve/[a-f0-9]{{40}}/model-svc\.pt$")
 
+    async def test_music_models_use_their_own_weights_and_duration_limits(self):
+        self.put("minimax-music-3")
+        model = "ace-music-v1-flash"
+        music = {"kind": "music", "prompt": "A jazz instrumental", "duration": "600"}
+        response = await self.client.post("/api/jobs", data=music)
+        self.assertEqual(response.status, 400)
+        response = await self.client.post("/api/jobs", data={**music, "audio_model": model})
+        self.assertEqual(response.status, 409)
+        self.assertEqual((await response.json())["model_id"], model)
+        self.assertEqual(self.store.count(), 0)
+
+        checkpoint = self.put(model)
+        self.assertEqual(checkpoint.parent.name, "checkpoints")
+        response = await self.client.post("/api/jobs", data={**music, "audio_model": model})
+        self.assertEqual(response.status, 201)
+        job = await response.json()
+        self.assertEqual(job["audio_model"], model)
+        self.assertEqual(job["models"]["unet"], checkpoint.name)
+        self.assertEqual(job["models"]["sampler"], "ab3")
+
+        response = await self.client.post("/api/jobs", data={**music, "audio_model": model, "lyrics": "a" * 4096})
+        self.assertEqual(response.status, 400)
+        self.assertEqual(self.store.count(), 1)
+        legacy = self.store.create(mode="t2m", prompt="A saved song")
+        response = await self.client.get(f"/api/jobs/{legacy['id']}")
+        self.assertEqual((await response.json())["audio_model"], "minimax-music-3")
+
     async def test_trellis_reuses_pixal_dependencies_and_requires_its_own_variant(self):
         self.put("pixal3d")
         self.put("trellis2-int8", leave_first_missing=True)

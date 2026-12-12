@@ -8,6 +8,7 @@ import random
 from math import isfinite
 import time
 from model_catalog import (
+    MUSIC_MODELS,
     RELAYVSR_MAX_SHORT_SIDE,
     RELAYVSR_MODELS,
     UPSCALERS,
@@ -21,6 +22,9 @@ from .common import bad_request, check_models, model_required
 from model_provision import ModelRequired
 from job_uploads import read_video, save_upload
 from h3_jobs import ACTIVE
+
+
+HISTORY_AUDIO_MODELS = {"speech": SPEECH_MODELS, "asr": ASR_MODELS, "music": MUSIC_MODELS}
 
 
 async def list_jobs(request):
@@ -47,8 +51,8 @@ async def list_jobs(request):
     if image_model is not None and (kind != "image" or image_model not in IMAGE_MODELS):
         return bad_request("image_model requires kind=image and a known image model")
     audio_model = request.query.get("audio_model")
-    if audio_model is not None and (kind not in ("speech", "asr") or audio_model not in (SPEECH_MODELS if kind == "speech" else ASR_MODELS)):
-        return bad_request("audio_model requires a matching speech/asr history kind")
+    if audio_model is not None and audio_model not in HISTORY_AUDIO_MODELS.get(kind, {}):
+        return bad_request("audio_model requires a known model for the selected speech, asr, or music history kind")
     modes = HISTORY_KINDS[kind] if kind else JOB_MODES
     positions = queue_positions(store)
     return web.json_response(

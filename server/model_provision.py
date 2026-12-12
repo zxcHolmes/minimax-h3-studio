@@ -16,6 +16,7 @@ from background_models import MODELS as BACKGROUND_MODELS
 from mesh_models import MESH_MODELS, MESH_SHARED, PIXAL3D, PIXAL_CAMERA
 from vision_models import MODELS as VISION_MODELS
 from model_catalog import AUDIO_VAE, CLIP, LORAS, RELAYVSR_MODELS, SOL_VIDEO_VAE, SOL_VIDEO_VAE_SIZE, VIDEO_VAE, unet_file
+from model_catalog import ACE_MUSIC_CHECKPOINT, ACE_MUSIC_MODEL, ACE_MUSIC_SIZE, DEFAULT_MUSIC_MODEL, MUSIC_MODELS
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -28,7 +29,7 @@ HF_SOURCES = {"hf-mirror": "https://hf-mirror.com", "huggingface": "https://hugg
 DEFAULT_HF_SOURCE = "hf-mirror"
 KNOWN_SIZES = (
     BACKGROUND_SIZES
-    | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SIZE}
+    | {SOL_VIDEO_VAE: SOL_VIDEO_VAE_SIZE, ACE_MUSIC_CHECKPOINT: ACE_MUSIC_SIZE}
     | {lora["file"]: lora["size"] for lora in LORAS.values() if lora.get("file") and lora.get("size")}
     | {model["file"]: model["size"] for model in VISION_MODELS.values()}
     | {model["file"]: model["size"] for model in MESH_MODELS.values() if "size" in model}
@@ -120,7 +121,8 @@ def bundles():
         if key == PIXAL3D:
             files += (PIXAL_CAMERA[2],)
         add(key, model["label"], "3D", files)
-    add("minimax-music-3", "MiniMax Music 3", "Audio", [asset[4] for asset in assets if asset[0] == "music"])
+    add(DEFAULT_MUSIC_MODEL, MUSIC_MODELS[DEFAULT_MUSIC_MODEL]["label"], "Audio", [asset[4] for asset in assets if asset[0] == "music"])
+    add(ACE_MUSIC_MODEL, MUSIC_MODELS[ACE_MUSIC_MODEL]["label"], "Audio", (ACE_MUSIC_CHECKPOINT,))
     add(SOULX, "SoulX-Singer-SVC", "Audio", tool=SOULX)
     add(AUK, "AuK-Flash", "Audio", tool=AUK)
     for key, (family, weight, task) in NATIVE_MODELS.items():
@@ -153,7 +155,7 @@ def job_bundle(job):
     if mode == "upscale" and job["upscaler"] == "relayvsr":
         return f"relayvsr-{job['preset']}"
     if mode == "t2m":
-        return "minimax-music-3"
+        return job.get("audio_model") or DEFAULT_MUSIC_MODEL
     if mode == "i23d":
         return job.get("mesh_model") or (job.get("mesh_options") or {}).get("mesh_model") or PIXAL3D
     return TOOLS.get(mode) or VIDEO_KEYS.get(job.get("lora"))

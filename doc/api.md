@@ -49,7 +49,7 @@ Each option reports a `status`, a `files` list with server-local `location`, `do
 |---|---|---|---|
 | `kind=video` (default when omitted) | `lora` | MiniMax-H3 + LightX2V / larryvrh, FastH3 V2, FastH3 OmniRef | `t2v` / `i2v` / `fl2v` / `r2v` |
 | `kind=image` | `image_model` | `moss`, `flux-klein-4b`, `qwen-image-21-turbo`, `ming-image-02-design` | `t2i` / `i2i` |
-| `kind=music` | None | MiniMax Music 3 | `t2m` |
+| `kind=music` | `audio_model` | `minimax-music-3`, `ace-music-v1-flash` | `t2m` |
 | `kind=3d` | None | Pixal3D | `i23d` |
 | `kind=speech` | `audio_model` | `qwen3_tts`, `voxcpm2`, `omnivoice` | `tts` |
 | `kind=asr` | `audio_model` | `qwen3_asr` | `asr` |
@@ -201,11 +201,11 @@ Download the PNG from `picture_url` when complete. Jobs with reference images ha
 
 Ming uses Euler for `t2i` and LCM for `i2i`. Start a Ming generation prompt with `RGBA, 4-channel, transparent background` when the output should have transparency.
 
-## 5. Music: MiniMax Music 3
+## 5. Music generation
 
 ```bash
 curl --fail-with-body "$STUDIO_URL/api/jobs" \
-  -F kind=music -F duration=60 -F seed=42 \
+  -F kind=music -F audio_model=ace-music-v1-flash -F duration=60 -F seed=42 \
   --form-string 'prompt=Warm acoustic pop, 90 BPM, gentle female vocal, guitar and soft piano.' \
   --form-string 'lyrics=[Verse]
 Morning sunlight through the trees
@@ -214,7 +214,14 @@ Petals dancing in the breeze
 Let this quiet moment stay'
 ```
 
-`prompt` describes the style and arrangement. `lyrics` is optional, with a 20,000-character limit. `duration` defaults to 120 seconds and accepts 10–300 seconds; it is the **maximum length**, and the actual song may be shorter. Do not upload reference images, videos or guide audio. The completed job's `audio_url` points to an MP3.
+`prompt` describes the style and arrangement. Leave `lyrics` empty for an instrumental. `duration` defaults to 120 seconds and caps the output length. Finished jobs report the actual length in `result.seconds` and the MP3 in `audio_url`.
+
+| `audio_model` | Maximum length range | Text budget |
+|---|---|---|
+| `minimax-music-3` (default) | 10–300 s | 20,000 characters per text field |
+| `ace-music-v1-flash` | 10–600 s | 4,096 characters shared by the caption, lyrics, and generated prompt formatting |
+
+Get the current choices from `GET /api/presets` under `music`. See the [ACE Music v1 Flash guide](ace-music-v1-flash-guide.md) for how to write captions and lyrics.
 
 ### Song covers and audio editing
 
@@ -470,11 +477,12 @@ Static file directories include `/files/videos/`, `pictures/`, `music/`, `speech
 ```bash
 curl --fail-with-body "$STUDIO_URL/api/jobs?kind=video&limit=20&offset=0"
 curl --fail-with-body "$STUDIO_URL/api/jobs?kind=image&image_model=flux-klein-4b"
+curl --fail-with-body "$STUDIO_URL/api/jobs?kind=music&audio_model=ace-music-v1-flash"
 curl --fail-with-body "$STUDIO_URL/api/jobs?kind=speech&audio_model=omnivoice"
 curl --fail-with-body "$STUDIO_URL/api/jobs?kind=asr&audio_model=qwen3_asr"
 ```
 
-Returns a JSON array, newest first. Omit `kind` for all jobs, or use `video`, `image`, `music`, `3d`, `speech` or `asr`. The `video` category includes upscales. `image_model` requires `kind=image`; `audio_model` requires the matching `kind=speech/asr`. `limit` defaults to 60 and is clamped to 1–500; `offset` defaults to 0. The `X-Total-Count` response header gives the total matching record count.
+Returns a JSON array, newest first. Omit `kind` for all jobs, or use `video`, `image`, `music`, `3d`, `speech` or `asr`. The `video` category includes upscales. Use `image_model` with `kind=image` or `audio_model` with the matching `kind=music`, `kind=speech`, or `kind=asr`. `limit` defaults to 60 and is clamped to 1–500. `offset` defaults to 0. The `X-Total-Count` response header gives the total matching record count.
 
 For scrollback, pass `before=<created_at>,<id>` using the oldest record from the current page and keep the same filters. This returns records strictly older than the cursor even if newer jobs arrive. Leave `offset` at zero.
 

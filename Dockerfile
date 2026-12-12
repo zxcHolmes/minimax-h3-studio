@@ -46,7 +46,7 @@ RUN --mount=type=secret,id=github_mirror \
     bash scripts/prepare_docker_runtime.sh audio
 
 FROM base AS comfy-python
-ARG COMFYUI_REV=738cdaa347236403a112d06f4cd66cab2d19ae61
+ARG COMFYUI_REV=35415aed11de69d5aee991790e29648e3dabfacd
 ARG TURBO_REV=77bfa67575b14e3be6214f1747732e540c68b5dd
 ARG PIFLOW_REV=f259c78d494b16536626617104383ec0d88c0960
 COPY scripts/prepare_comfy_runtime.sh /tmp/prepare-comfy-runtime
