@@ -19,12 +19,14 @@ export const generationModes = [
   { id: 'speech-voxcpm2', family: 'speech', audioModel: 'voxcpm2', group: 'SPEECH', label: 'VoxCPM2', model: 'Generate / clone / design', short: 'VX', icon: PhMicrophone },
   { id: 'speech-omnivoice', family: 'speech', audioModel: 'omnivoice', group: 'SPEECH', label: 'OmniVoice', model: 'Multilingual · Generate / clone / design', short: 'OV', icon: PhMicrophone },
   { id: 'asr-qwen3_asr', family: 'asr', audioModel: 'qwen3_asr', group: 'TRANSCRIBE', label: 'Qwen3-ASR', model: '1.7B · Aligned word timing', short: 'QA', icon: PhTextAlignLeft },
-  { id: 'i23d', family: 'mesh', group: '3D', label: 'Image to 3D', model: 'Pixal3D / TRELLIS.2', icon: PhCube },
+  { id: 'pixal3d', family: 'mesh', group: '3D', label: 'Pixal3D', model: 'Image to 3D', short: 'PX', icon: PhCube },
+  { id: 'trellis2', family: 'mesh', group: '3D', label: 'TRELLIS.2', model: 'Image to 3D', short: 'TR', icon: PhCube },
 ]
 export function initialMode() {
   try {
     const saved = localStorage.getItem('h3.mode') || JSON.parse(localStorage.getItem('h3.form.v2'))?.mode
     if (generationModes.some((m) => m.id === saved)) return saved
+    if (saved === 'i23d') return lastMeshMode()
     if (saved?.startsWith('asr-')) return 'asr-qwen3_asr'
   } catch { /* storage unavailable */ }
   return 't2v'
@@ -46,6 +48,20 @@ export const historyTypes = {
 export function imageMode(model = 'moss') {
   return generationModes.find((m) => m.imageModel === model)?.id || 't2i'
 }
+
+export function meshMode(model) {
+  return model?.startsWith('trellis2-') ? 'trellis2' : 'pixal3d'
+}
+
+export function lastMeshMode() {
+  try {
+    const mode = localStorage.getItem('h3.mode.mesh')
+    if (mode === 'pixal3d' || mode === 'trellis2') return mode
+    const draft = JSON.parse(localStorage.getItem('h3.form.mesh') || localStorage.getItem('h3.form.v2'))
+    return meshMode(draft?.meshModel)
+  } catch { return 'pixal3d' }
+}
+
 export function historyForMode(mode) {
   const current = generationModes.find((m) => m.id === mode) || generationModes[0]
   const history = historyTypes[current.family]

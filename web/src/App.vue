@@ -75,7 +75,12 @@ provide(trackSubmission, () => {
   return () => { pending.value = pending.value.filter(({ id }) => id !== item.id) }
 })
 watch(mode, async (value) => {
-  try { localStorage.setItem('h3.mode', value) } catch { /* storage */ }
+  try {
+    localStorage.setItem('h3.mode', value)
+    if (generationModes.some((item) => item.id === value && item.family === 'mesh')) {
+      localStorage.setItem('h3.mode.mesh', value)
+    }
+  } catch { /* storage */ }
   settingsOpen.value = false
   await nextTick()
   // A shorter family must not inherit a long form's previous scroll offset.

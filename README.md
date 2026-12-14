@@ -447,7 +447,7 @@ The multipart job API takes `kind=vision`, `image`, `prompt`, optional `vision_m
 
 ### Image to 3D
 
-Choose **Image to 3D** in the left navigation and select Pixal3D, TRELLIS.2 INT8 or TRELLIS.2 BF16. Upload a clear image of a single object, or send a finished picture to the form using its **3D** button. The result card offers **Explore in 3D** (drag to rotate, scroll to zoom) and **GLB** download.
+In the left navigation, choose **3D → Pixal3D** or **3D → TRELLIS.2**. The TRELLIS.2 form offers INT8 and BF16 precision. Upload a clear image of a single object, or use a finished picture's **3D** button to open the last-used 3D model. The result card offers **Explore in 3D** (drag to rotate, scroll to zoom) and **GLB** download.
 
 Both models use the native nodes from the [official single-image workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/3d_pixal3d_trellis2_image_to_model.json). They use BiRefNet for the foreground mask, crop and pad it by 1.1, then condition on DINOv3 features. Pixal3D also estimates the camera field of view with MoGe. The sampler runs 12 structure, 20 shape, 12 shape refinement and 12 texture steps with Euler and the template's CFG overrides, rescaling and structure shift. One job seed controls all four passes. Geometry defaults to 1024 (1536 optional) and textures to 2K (1K/4K optional). Studio runs solid remeshing at 768 (fill 20, band 1, smooth 20), decimates to at most 100k triangles, unwraps UVs and bakes base color, metallic and roughness from the decoded surface.
 

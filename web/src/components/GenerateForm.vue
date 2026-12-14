@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
-import { generationModes, imageMode, audioMode } from '../generationModes'
+import { generationModes, imageMode, audioMode, meshMode, lastMeshMode } from '../generationModes'
 import VideoForm from './forms/VideoForm.vue'
 import PictureForm from './forms/PictureForm.vue'
 import BackgroundForm from './forms/BackgroundForm.vue'
@@ -33,7 +33,7 @@ const familyProps = computed(() => {
   if (current.value.family === 'vision') return { config: vision, ready }
   return current.value.family === 'video' ? { ...video, ready, mode: mode.value }
     : current.value.family === 'picture' ? { picture, aspects: props.aspects, ready, imageModel: current.value.imageModel }
-      : { mesh, ready }
+      : { mesh, ready, meshMode: current.value.id }
 })
 async function route(targetMode, method, job, options) {
   mode.value = targetMode
@@ -42,6 +42,7 @@ async function route(targetMode, method, job, options) {
 }
 function reuse(job, options) {
   if (job.mode === 't2m') return route(audioMode(job.audio_model, 'music'), 'reuse', job, options)
+  if (job.mode === 'i23d') return route(meshMode(job.mesh_model), 'reuse', job, options)
   const mode = job.mode === 'tts' ? audioMode(job.audio_model) : job.mode === 'asr' ? audioMode(job.audio_model, 'asr') : ['t2i', 'i2i'].includes(job.mode) ? imageMode(job.image_model) : job.mode === 'fl2v' ? 'i2v' : job.mode
   return route(mode, 'reuse', job, options)
 }
@@ -56,7 +57,7 @@ defineExpose({
   useAsRef: (job) => route('r2v', 'useAsRef', job),
   useAsFrame: (job) => route('i2v', 'useAsFrame', job),
   useAsAudio: (job) => route('t2v', 'useAsAudio', job),
-  useAs3D: (job) => route('i23d', 'useAs3D', job),
+  useAs3D: (job) => route(lastMeshMode(), 'useAs3D', job),
   useAsCutout: (job) => route('remove_background', 'useAsCutout', job),
   useAsVision: (job) => route('vision', 'useAsVision', job),
 })

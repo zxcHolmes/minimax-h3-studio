@@ -3,13 +3,17 @@ import { computed, ref, toRefs } from 'vue'
 import { useDraft, useJobSubmission, fileFrom } from '../../composables/useGeneration'
 import FormFooter from './FormFooter.vue'
 import ImageDrop from '../ImageDrop.vue'
-const props = defineProps({ mesh: Object, ready: Boolean })
+const props = defineProps({ mesh: Object, meshMode: String, ready: Boolean })
 const emit = defineEmits(['created'])
 const meshFile = ref(null)
 const draft = useDraft('mesh', { meshModel: '', meshResolution: 1024, textureSize: 2048, removeBackground: true })
-const { meshModel, meshResolution, textureSize, removeBackground } = toRefs(draft)
-const selectedModel = computed(() => props.mesh?.choices?.find(({ id }) => id === meshModel.value)?.id
-  || props.mesh?.default_model || 'pixal3d')
+const { meshModel: trellisModel, meshResolution, textureSize, removeBackground } = toRefs(draft)
+const isTrellis = computed(() => props.meshMode === 'trellis2')
+const trellisChoices = computed(() => props.mesh?.choices?.filter(({ id }) => id.startsWith('trellis2-')) || [])
+const selectedModel = computed(() => {
+  if (!isTrellis.value) return 'pixal3d'
+  return trellisChoices.value.find(({ id }) => id === trellisModel.value)?.id || trellisChoices.value[0]?.id || 'trellis2-int8'
+})
 const { seed, submitting, error, send } = useJobSubmission(emit)
 const canSubmit = computed(() => props.ready && !submitting.value && !!meshFile.value)
 function submit() {
@@ -18,7 +22,7 @@ function submit() {
 }
 async function reuse(job, { withSeed = true } = {}) {
   try {
-    meshModel.value = job.mesh_model || 'pixal3d'
+    if (isTrellis.value) trellisModel.value = job.mesh_model
     meshResolution.value = job.mesh_options?.resolution || 1024
     textureSize.value = job.mesh_options?.texture_size || 2048
     removeBackground.value = job.mesh_options?.remove_background ?? true
@@ -43,11 +47,15 @@ defineExpose({ reuse, useAs3D })
         <ImageDrop v-model="meshFile" label="3D source image" placeholder="Drop an image or click to choose" />
         <p class="help">Use a clear photo or illustration of a single object. Transparent PNGs work too.</p>
       </div>
-      <div v-if="mesh?.choices?.length > 1" class="field">
-        <label for="mesh-model" class="field-label">Model</label>
-        <select id="mesh-model" class="input" :value="selectedModel" @change="meshModel = $event.target.value">
-          <option v-for="choice in mesh.choices" :key="choice.id" :value="choice.id">{{ choice.label }}</option>
-        </select>
+      <div v-if="isTrellis && trellisChoices.length > 1" class="field">
+        <span id="mesh-precision" class="field-label">Precision</span>
+        <div class="pills" role="group" aria-labelledby="mesh-precision">
+          <button
+            v-for="choice in trellisChoices" :key="choice.id" type="button" class="btn"
+            :class="{ selected: selectedModel === choice.id }" :aria-pressed="selectedModel === choice.id"
+            @click="trellisModel = choice.id"
+          >{{ choice.label.replace('TRELLIS.2 ', '') }}</button>
+        </div>
       </div>
       <div class="field">
         <span class="field-label">Geometry detail</span>
