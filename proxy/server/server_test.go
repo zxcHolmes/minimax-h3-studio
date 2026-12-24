@@ -19,6 +19,7 @@ import (
 	"minimax-h3-proxy/server/config"
 	"minimax-h3-proxy/server/dao"
 	apphandlers "minimax-h3-proxy/server/handlers"
+	"minimax-h3-proxy/server/models"
 	"minimax-h3-proxy/server/storage"
 )
 
@@ -459,5 +460,137 @@ func TestLeaseExpirationReclaimAndCancel(t *testing.T) {
 	_ = json.Unmarshal(hb2Env.Data, &hbOut)
 	if !hbOut.CancelRequested {
 		t.Fatalf("expected cancel_requested=true on heartbeat")
+	}
+}
+
+func TestExpiredJobAutoCleanup(t *testing.T) {
+	r2Mock := newMockR2Server(t)
+	dbPath := filepath.Join(t.TempDir(), "proxy.db")
+	db, err := dao.Open(dbPath)
+	if err != nil {
+		t.Fatalf("dao.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	cfg := config.Config{
+		R2: config.R2Config{
+			Endpoint:        r2Mock.srv.URL,
+			AccessKeyID:     "test-access-key",
+			SecretAccessKey: "test-secret-key",
+			Bucket:          "test-bucket",
+			PublicBaseURL:   "https://cdn.example.com",
+			KeyPrefix:       config.DefaultR2KeyPrefix,
+		},
+		JobRetention:    24 * time.Hour,
+		CleanupInterval: 24 * time.Hour,
+	}
+	r2Store, err := storage.NewR2(context.Background(), cfg.R2)
+	if err != nil {
+		t.Fatalf("storage.NewR2: %v", err)
+	}
+
+	app := &apphandlers.App{
+		Config:  cfg,
+		Jobs:    dao.NewJobDAO(db),
+		Uploads: dao.NewUploadDAO(db),
+		Workers: dao.NewWorkerDAO(db),
+		Storage: r2Store,
+		Logger:  log.New(io.Discard, "", 0),
+	}
+
+	ctx := context.Background()
+	now := dao.NowFloat()
+	oldFinished := now - (25 * time.Hour).Seconds()
+	recentFinished := now - (2 * time.Hour).Seconds()
+
+	seedJob := func(id, status string, finishedAt *float64, files int) {
+		t.Helper()
+		var uploads []models.Upload
+		for i := 0; i < files; i++ {
+			key := r2Store.BuildKey("outputs", id, "file.bin")
+			data := []byte("payload-" + id)
+			pubURL, err := r2Store.Put(ctx, key, bytes.NewReader(data), int64(len(data)), "application/octet-stream")
+			if err != nil {
+				t.Fatalf("r2 Put: %v", err)
+			}
+			uploads = append(uploads, models.Upload{
+				JobID:       id,
+				Direction:   protocol.DirectionOutput,
+				Category:    "outputs",
+				Filename:    "file.bin",
+				ContentType: "application/octet-stream",
+				Size:        int64(len(data)),
+				ObjectKey:   key,
+				PublicURL:   pubURL,
+			})
+		}
+		createdAt := now - (48 * time.Hour).Seconds()
+		job := &models.Job{
+			ID:         id,
+			Endpoint:   "/api/jobs",
+			Kind:       "image",
+			Prompt:     "test " + id,
+			Status:     status,
+			CreatedAt:  createdAt,
+			FinishedAt: finishedAt,
+		}
+		if err := app.Jobs.Create(ctx, job, uploads); err != nil {
+			t.Fatalf("Jobs.Create %s: %v", id, err)
+		}
+	}
+
+	// Expired terminal jobs -> should be deleted with their R2 files.
+	seedJob("old-done", protocol.StatusDone, &oldFinished, 2)
+	seedJob("old-failed", protocol.StatusFailed, &oldFinished, 1)
+	seedJob("old-canceled", protocol.StatusCanceled, &oldFinished, 1)
+	// Recent finished job -> must remain intact.
+	seedJob("recent-done", protocol.StatusDone, &recentFinished, 1)
+	// Active jobs -> must never be deleted regardless of age.
+	seedJob("active-queued", protocol.StatusQueued, nil, 1)
+	seedJob("active-running", protocol.StatusRunning, nil, 1)
+
+	if r2Mock.count() != 7 {
+		t.Fatalf("expected 7 R2 objects before cleanup, got %d", r2Mock.count())
+	}
+
+	loopCtx, cancel := context.WithCancel(ctx)
+	doneCh := startCleanupLoop(loopCtx, app, 24*time.Hour, 50*time.Millisecond)
+
+	// Wait until the startup sweep removes the 3 expired jobs (4 R2 objects).
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if r2Mock.count() == 3 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("cleanup goroutine did not exit after context cancellation")
+	}
+
+	if r2Mock.count() != 3 {
+		t.Fatalf("expected 3 R2 objects remaining after cleanup, got %d", r2Mock.count())
+	}
+
+	for _, id := range []string{"old-done", "old-failed", "old-canceled"} {
+		exists, err := app.Jobs.Exists(ctx, id)
+		if err != nil {
+			t.Fatalf("Exists(%s): %v", id, err)
+		}
+		if exists {
+			t.Fatalf("expected expired job %s to be deleted", id)
+		}
+	}
+	for _, id := range []string{"recent-done", "active-queued", "active-running"} {
+		exists, err := app.Jobs.Exists(ctx, id)
+		if err != nil {
+			t.Fatalf("Exists(%s): %v", id, err)
+		}
+		if !exists {
+			t.Fatalf("expected non-expired/active job %s to remain", id)
+		}
 	}
 }

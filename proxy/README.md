@@ -38,6 +38,7 @@ All JSON API endpoints (on both `proxy/server` and MiniMax-H3 Studio's Python AP
 - **Job input files** (`POST /api/jobs`, `POST /api/upscale`): uploaded to R2 under `<R2_KEY_PREFIX>/jobs/<job_id>/inputs/...` (default prefix: `studio-proxy`), bound to `job_id` in SQLite, and fetched by the CLI via the authenticated `GET /api/files/{id}` API.
 - **Job output artifacts** (`POST /api/upload`): uploaded by the CLI with `job_id` and `direction=output`, stored under `<R2_KEY_PREFIX>/jobs/<job_id>/outputs/...`, and exposed via R2 public URLs.
 - **Cascade deletion** (`DELETE /api/jobs/{id}`): deletes all bound R2 objects (both input files and generated outputs) before removing the SQLite records.
+- **Automatic expiration cleanup**: a background goroutine runs once per day (`PROXY_CLEANUP_INTERVAL`, default `24h`) to delete finished jobs (`done`, `failed`, `canceled`) and their bound R2 objects once `PROXY_JOB_RETENTION` (default `24h`) has elapsed after completion.
 
 ## Build & Docker
 
@@ -85,6 +86,8 @@ See [`.env.example`](.env.example).
 | `PROXY_MAX_UPLOAD_MB` | No | `512` | Maximum multipart request size in MB |
 | `PROXY_LEASE_TTL` | No | `120s` | Worker job lease duration before automatic re-queue |
 | `PROXY_WORKER_ONLINE_TTL` | No | `60s` | Window to consider a worker online in `/api/health` |
+| `PROXY_JOB_RETENTION` | No | `24h` | Retention window after a job finishes before automatic deletion of job + R2 files (`0` disables cleanup) |
+| `PROXY_CLEANUP_INTERVAL` | No | `24h` | How often the background cleanup goroutine sweeps expired finished jobs |
 
 ### CLI Flags / Environment Variables
 

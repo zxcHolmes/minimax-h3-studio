@@ -30,9 +30,11 @@ type Config struct {
 	DBPath         string
 	R2             R2Config
 	CORSOrigins    []string
-	MaxUploadBytes int64
-	LeaseTTL       time.Duration
-	WorkerOnline   time.Duration
+	MaxUploadBytes  int64
+	LeaseTTL        time.Duration
+	WorkerOnline    time.Duration
+	JobRetention    time.Duration
+	CleanupInterval time.Duration
 }
 
 // App is the global loaded configuration singleton.
@@ -120,15 +122,35 @@ func Load() (Config, error) {
 		workerOnline = d
 	}
 
+	jobRetention := 24 * time.Hour
+	if raw := strings.TrimSpace(os.Getenv("PROXY_JOB_RETENTION")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < 0 {
+			return Config{}, fmt.Errorf("invalid PROXY_JOB_RETENTION %q", raw)
+		}
+		jobRetention = d
+	}
+
+	cleanupInterval := 24 * time.Hour
+	if raw := strings.TrimSpace(os.Getenv("PROXY_CLEANUP_INTERVAL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("invalid PROXY_CLEANUP_INTERVAL %q", raw)
+		}
+		cleanupInterval = d
+	}
+
 	cfg := Config{
-		ListenAddr:     listenAddr,
-		APIKey:         apiKey,
-		DBPath:         dbPath,
-		R2:             r2Cfg,
-		CORSOrigins:    corsOrigins,
-		MaxUploadBytes: maxUploadMB * 1024 * 1024,
-		LeaseTTL:       leaseTTL,
-		WorkerOnline:   workerOnline,
+		ListenAddr:      listenAddr,
+		APIKey:          apiKey,
+		DBPath:          dbPath,
+		R2:              r2Cfg,
+		CORSOrigins:     corsOrigins,
+		MaxUploadBytes:  maxUploadMB * 1024 * 1024,
+		LeaseTTL:        leaseTTL,
+		WorkerOnline:    workerOnline,
+		JobRetention:    jobRetention,
+		CleanupInterval: cleanupInterval,
 	}
 	App = cfg
 	return cfg, nil

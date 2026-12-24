@@ -464,6 +464,32 @@ func (d *JobDAO) DeleteWithUploads(ctx context.Context, id string) error {
 	return tx.Commit()
 }
 
+// ListExpiredFinishedIDs returns IDs of terminal jobs (done, failed, canceled)
+// whose finish timestamp is at or before cutoff (Unix seconds).
+func (d *JobDAO) ListExpiredFinishedIDs(ctx context.Context, cutoff float64) ([]string, error) {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT id FROM jobs
+		WHERE status IN (?, ?, ?)
+		  AND COALESCE(finished_at, updated_at) <= ?
+		ORDER BY COALESCE(finished_at, updated_at) ASC, id ASC`,
+		protocol.StatusDone, protocol.StatusFailed, protocol.StatusCanceled, cutoff,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }

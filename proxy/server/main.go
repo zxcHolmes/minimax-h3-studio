@@ -118,6 +118,8 @@ func main() {
 		Logger:  logger,
 	}
 
+	cleanupDone := startCleanupLoop(ctx, app, cfg.JobRetention, cfg.CleanupInterval)
+
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           buildHandler(app, true),
@@ -135,10 +137,13 @@ func main() {
 	}()
 
 	logger.Printf(
-		"INFO listening on %s (db=%s, r2_bucket=%s, r2_prefix=%s, lease=%s)",
-		cfg.ListenAddr, cfg.DBPath, cfg.R2.Bucket, cfg.R2.KeyPrefix, cfg.LeaseTTL,
+		"INFO listening on %s (db=%s, r2_bucket=%s, r2_prefix=%s, lease=%s, retention=%s, cleanup_interval=%s)",
+		cfg.ListenAddr, cfg.DBPath, cfg.R2.Bucket, cfg.R2.KeyPrefix, cfg.LeaseTTL, cfg.JobRetention, cfg.CleanupInterval,
 	)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		stop()
+		<-cleanupDone
 		logger.Fatalf("server failed: %v", err)
 	}
+	<-cleanupDone
 }
