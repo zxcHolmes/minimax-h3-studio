@@ -107,7 +107,8 @@ if password:
     headers["Authorization"] = f"Bearer {password}"
 req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", headers=headers)
 with urllib.request.urlopen(req, timeout=4) as response:
-    health = json.load(response)
+    payload = json.load(response)
+health = payload["data"] if isinstance(payload, dict) and payload.get("success") is True and isinstance(payload.get("data"), dict) else payload
 if sys.argv[1] == "idle":
     busy = ("running", "queued", "speech_running", "dictating", "model_download_active")
     if any(health.get(key) for key in busy):

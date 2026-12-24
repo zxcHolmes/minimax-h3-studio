@@ -11,8 +11,7 @@ class SubmissionsTests(APIAppTestCase):
         response = await self.client.post(
             "/api/jobs", data=self.form(seed=42, remove_background="false")
         )
-        self.assertEqual(response.status, 201)
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual(job["mode"], "i23d")
         self.assertEqual((job["width"], job["height"]), (48, 64))
         self.assertEqual(job["seed"], 42)
@@ -29,7 +28,7 @@ class SubmissionsTests(APIAppTestCase):
             model_3d="test.glb",
             result={"models": {"unet": "recorded"}},
         )
-        jobs = await (await self.client.get("/api/jobs")).json()
+        jobs = (await self.ok_data(await self.client.get("/api/jobs")))["list"]
         self.assertEqual(jobs[0]["model_3d_url"], "/files/models3d/test.glb")
         self.assertEqual(jobs[0]["models"]["unet"], "recorded")
 
@@ -42,7 +41,7 @@ class SubmissionsTests(APIAppTestCase):
             self.form(mesh_resolution="nan"),
         ):
             response = await self.client.post("/api/jobs", data=form)
-            self.assertEqual(response.status, 400, await response.text())
+            await self.fail_body(response)
         self.assertEqual(self.store.count(), 0)
         self.assertTrue(self.worker.queue.empty())
 
@@ -52,8 +51,7 @@ class SubmissionsTests(APIAppTestCase):
             ({"kind": "image", "prompt": "A zebra", "aspect_ratio": "1:1"}, "t2i"),
         ):
             response = await self.client.post("/api/jobs", data=fields)
-            self.assertEqual(response.status, 201, await response.text())
-            job = await response.json()
+            job = await self.ok_data(response)
             self.assertEqual(job["mode"], mode)
             self.assertIsNone(job["mesh_options"])
 
@@ -63,8 +61,7 @@ class SubmissionsTests(APIAppTestCase):
             ({"prompt": "A zebra", "resolution": "544p", "lora": "pika-flex-ref2va"}, "r2v"),
         ):
             response = await self.client.post("/api/jobs", data=fields)
-            self.assertEqual(response.status, 201, await response.text())
-            job = await response.json()
+            job = await self.ok_data(response)
             self.assertEqual((job["mode"], job["lora"]), (mode, fields["lora"]))
             self.assertEqual(job["models"]["sampler"], "lcm")
             self.assertEqual(job["models"]["steps"], 6)
@@ -73,8 +70,7 @@ class SubmissionsTests(APIAppTestCase):
             "/api/jobs",
             data={"prompt": "A red panda", "lora": "pika-flex-fl2va", "sampler": "euler", "steps": "12"},
         )
-        self.assertEqual(response.status, 201, await response.text())
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual((job["models"]["sampler"], job["models"]["steps"]), ("lcm", 6))
 
     async def test_frame_reference_and_music_forms(self):
@@ -109,8 +105,7 @@ class SubmissionsTests(APIAppTestCase):
         )
         for fields, mode in cases:
             response = await self.client.post("/api/jobs", data=png_form(**fields))
-            self.assertEqual(response.status, 201, await response.text())
-            job = await response.json()
+            job = await self.ok_data(response)
             self.assertEqual(job["mode"], mode)
             if mode in ("i2v", "fl2v"):
                 self.assertIn("<Picture 1>", job["prompt"])
@@ -121,4 +116,4 @@ class SubmissionsTests(APIAppTestCase):
         response = await self.client.post(
             "/api/jobs", data=png_form(prompt="Invalid", last_image=True)
         )
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)

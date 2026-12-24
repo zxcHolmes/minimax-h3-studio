@@ -7,13 +7,14 @@ import logging
 import secrets
 import time
 from aiohttp import web
+from .common import respond_json
 
 log = logging.getLogger("h3.auth")
 
 COOKIE_NAME = "h3_session"
 SESSION_TTL = 7 * 24 * 3600
 _KEY_DOMAIN = b"minimax-h3-studio-auth-v1"
-_PUBLIC_API_PATHS = frozenset({"/api/auth/status", "/api/auth/login", "/api/auth/logout", "/api/health"})
+_PUBLIC_API_PATHS = frozenset({"/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout", "/api/health"})
 
 
 def _signing_key(password: str) -> bytes:
@@ -91,7 +92,7 @@ async def auth_middleware(request: web.Request, handler):
     if request.app["settings"].auth_password and _requires_auth(request.path):
         if not is_authenticated(request):
             return web.json_response(
-                {"error": "Authentication required.", "auth_required": True},
+                {"success": False, "message": "Authentication required.", "auth_required": True},
                 status=401,
                 headers={"Cache-Control": "no-store"},
             )
@@ -100,7 +101,7 @@ async def auth_middleware(request: web.Request, handler):
 
 async def status(request: web.Request):
     enabled = bool(request.app["settings"].auth_password)
-    return web.json_response(
+    return respond_json(
         {"enabled": enabled, "authenticated": is_authenticated(request)},
         headers={"Cache-Control": "no-store"},
     )
@@ -109,8 +110,8 @@ async def status(request: web.Request):
 async def login(request: web.Request):
     expected = request.app["settings"].auth_password
     if not expected:
-        return web.json_response(
-            {"ok": True, "enabled": False, "authenticated": True},
+        return respond_json(
+            {"enabled": False, "authenticated": True},
             headers={"Cache-Control": "no-store"},
         )
     password = ""
@@ -129,14 +130,14 @@ async def login(request: web.Request):
         log.warning("Rejected login attempt from %s", request.remote)
         await asyncio.sleep(0.35)
         return web.json_response(
-            {"error": "Incorrect password.", "auth_required": True},
+            {"success": False, "message": "Incorrect password.", "auth_required": True},
             status=401,
             headers={"Cache-Control": "no-store"},
         )
 
     token = issue_token(expected)
-    response = web.json_response(
-        {"ok": True, "enabled": True, "authenticated": True},
+    response = respond_json(
+        {"enabled": True, "authenticated": True},
         headers={"Cache-Control": "no-store"},
     )
     response.set_cookie(
@@ -153,8 +154,8 @@ async def login(request: web.Request):
 
 
 async def logout(request: web.Request):
-    response = web.json_response(
-        {"ok": True, "authenticated": False},
+    response = respond_json(
+        {"authenticated": False},
         headers={"Cache-Control": "no-store"},
     )
     response.del_cookie(COOKIE_NAME, path="/")

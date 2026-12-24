@@ -7,7 +7,7 @@ from model_catalog import RESOLUTIONS
 from server_settings import DURATION_RANGE, MAX_PROMPT, MAX_SEED
 from job_views import job_view, queue_positions
 from .environment import require_inference_environment
-from .common import bad_request, check_models, model_required
+from .common import bad_request, check_models, model_required, respond_json
 from model_provision import ModelRequired
 
 
@@ -100,4 +100,4 @@ async def create_job(request):
     job = store.create(**fields)
     if worker.state == "ready":
         worker.queue.put(job["id"])
-    return web.json_response(job_view(job, queue_positions(store)), status=201)
+    return respond_json(job_view(job, queue_positions(store)))

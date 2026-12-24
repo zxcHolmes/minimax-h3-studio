@@ -128,6 +128,8 @@ def probe_health(port: int) -> tuple[int | None, dict | None, str | None]:
     try:
         with urllib.request.urlopen(url, timeout=3) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
+            if isinstance(payload, dict) and payload.get("success") is True and isinstance(payload.get("data"), dict):
+                payload = payload["data"]
             return resp.status, payload, None
     except urllib.error.HTTPError as exc:
         return exc.code, None, str(exc)

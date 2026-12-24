@@ -25,28 +25,32 @@ class HistoryTests(APIAppTestCase):
             ("3d", {"i23d"}, 1),
         ):
             response = await self.client.get("/api/jobs", params={"kind": kind})
-            jobs = await response.json()
-            self.assertEqual(response.status, 200)
+            data = await self.ok_data(response)
+            jobs = data["list"]
+            self.assertEqual(data["total"], count)
             self.assertEqual(int(response.headers["X-Total-Count"]), count)
             self.assertEqual(len(jobs), count)
             self.assertTrue(all(j["mode"] in modes for j in jobs))
-        first = await self.client.get("/api/jobs?kind=image&limit=1")
-        second = await self.client.get("/api/jobs?kind=image&limit=1&offset=1")
-        self.assertEqual(second.headers["X-Total-Count"], "2")
-        self.assertNotEqual(
-            (await first.json())[0]["id"], (await second.json())[0]["id"]
-        )
-        all_jobs = await self.client.get("/api/jobs")
-        self.assertEqual(all_jobs.headers["X-Total-Count"], "9")
-        self.assertEqual(len(await all_jobs.json()), 9)
+        first = await self.ok_data(await self.client.get("/api/jobs?kind=image&page=1&page_size=1"))
+        second_resp = await self.client.get("/api/jobs?kind=image&page=2&page_size=1")
+        second = await self.ok_data(second_resp)
+        self.assertEqual(second_resp.headers["X-Total-Count"], "2")
+        self.assertEqual((first["page"], first["page_size"], second["page"]), (1, 1, 2))
+        self.assertNotEqual(first["list"][0]["id"], second["list"][0]["id"])
+        all_resp = await self.client.get("/api/jobs")
+        all_data = await self.ok_data(all_resp)
+        self.assertEqual(all_resp.headers["X-Total-Count"], "9")
+        self.assertEqual(len(all_data["list"]), 9)
 
     async def test_empty_and_invalid_history_filters(self):
         response = await self.client.get("/api/jobs?kind=3d")
-        self.assertEqual(await response.json(), [])
+        data = await self.ok_data(response)
+        self.assertEqual(data["list"], [])
+        self.assertEqual(data["total"], 0)
         self.assertEqual(response.headers["X-Total-Count"], "0")
         for query in ("kind=unknown", "limit=nan", "offset=bad"):
             response = await self.client.get("/api/jobs?" + query)
-            self.assertEqual(response.status, 400)
+            await self.fail_body(response)
 
     async def test_music_history_filters_models_and_includes_legacy_minimax_jobs(self):
         legacy = self.store.create(mode="t2m", prompt="Legacy")
@@ -54,11 +58,11 @@ class HistoryTests(APIAppTestCase):
         ace = self.store.create(mode="t2m", prompt="ACE", audio_model="ace-music-v1-flash")
         for model, expected in (("minimax-music-3", [minimax, legacy]), ("ace-music-v1-flash", [ace])):
             response = await self.client.get("/api/jobs", params={"kind": "music", "audio_model": model})
-            self.assertEqual(response.status, 200)
+            data = await self.ok_data(response)
             self.assertEqual(response.headers["X-Total-Count"], str(len(expected)))
-            self.assertEqual([job["id"] for job in await response.json()], [job["id"] for job in expected])
+            self.assertEqual([job["id"] for job in data["list"]], [job["id"] for job in expected])
         response = await self.client.get("/api/jobs?kind=speech&audio_model=ace-music-v1-flash")
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
 
     async def test_retired_text_batches_leave_the_queue_and_stay_off_the_api(self):
         pending = self.store.create(mode="llm", prompt="Pending text batch", refs=[])
@@ -77,9 +81,10 @@ class HistoryTests(APIAppTestCase):
         self.assertTrue(output.is_file())
 
         response = await self.client.get("/api/jobs")
+        data = await self.ok_data(response)
         self.assertEqual(response.headers["X-Total-Count"], "1")
-        self.assertEqual((await response.json())[0]["id"], media["id"])
-        self.assertEqual((await self.client.get("/api/jobs?kind=llm")).status, 400)
-        self.assertEqual((await self.client.post("/api/jobs", data={"kind": "llm"})).status, 400)
-        self.assertEqual((await self.client.get(f"/api/jobs/{completed['id']}")).status, 404)
+        self.assertEqual(data["list"][0]["id"], media["id"])
+        await self.fail_body(await self.client.get("/api/jobs?kind=llm"))
+        await self.fail_body(await self.client.post("/api/jobs", data={"kind": "llm"}))
+        await self.fail_body(await self.client.get(f"/api/jobs/{completed['id']}"))
         self.assertEqual((await self.client.get("/files/llm/old.jsonl")).status, 404)

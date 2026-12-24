@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from aiohttp import web
 
-from .common import bad_request
+from .common import bad_request, respond_error
 
 log = logging.getLogger(__name__)
 EXPORT_LOCK = web.AppKey("video_export_lock", asyncio.Lock)
@@ -62,7 +62,7 @@ async def encode(ffmpeg, source, output, filters):
 async def export_video(request):
     job = request.app["store"].get(request.match_info["id"])
     if not job:
-        raise web.HTTPNotFound()
+        return respond_error("job not found")
     if job["status"] != "done" or not job["video"] or min(job["width"] or 0, job["height"] or 0) <= 0:
         return bad_request("only finished videos can be exported")
     fps = (await request.post()).get("fps", "30")
@@ -71,16 +71,16 @@ async def export_video(request):
     settings = request.app["settings"]
     source = settings.videos / job["video"]
     if not source.is_file():
-        raise web.HTTPNotFound(text="video file is missing")
+        return respond_error("video file is missing")
     # Prefer the distribution's executable on the GPU machine, where PATH
     # can include older multimedia tools from a separate installation.
     system_ffmpeg = Path("/usr/bin/ffmpeg")
     ffmpeg = str(system_ffmpeg) if system_ffmpeg.is_file() else shutil.which("ffmpeg")
     if not ffmpeg:
-        return web.json_response({"error": "FFmpeg is required for video export"}, status=503)
+        return respond_error("FFmpeg is required for video export")
     lock = request.app[EXPORT_LOCK]
     if lock.locked():
-        return web.json_response({"error": "Another video is exporting. Try again shortly."}, status=409)
+        return respond_error("Another video is exporting. Try again shortly.")
     filters = video_filter(job["width"], job["height"], fps)
     suffix = "_30fps" if fps == "30" else ""
     filename = f"h3_{job['id']}_1080p{suffix}.mp4"
@@ -90,10 +90,10 @@ async def export_video(request):
             async with lock:
                 await encode(ffmpeg, source, output, filters)
         except asyncio.TimeoutError:
-            return web.json_response({"error": "Video export timed out"}, status=504)
+            return respond_error("Video export timed out")
         except (RuntimeError, OSError) as exc:
             log.error("Video export failed for %s: %s", job["id"], exc)
-            return web.json_response({"error": "Video export failed"}, status=500)
+            return respond_error("Video export failed")
         response = web.StreamResponse(headers={
             "Content-Type": "video/mp4",
             "Content-Length": str(output.stat().st_size),

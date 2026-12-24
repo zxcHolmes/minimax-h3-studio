@@ -37,6 +37,25 @@ class APIAppTestCase(unittest.IsolatedAsyncioTestCase):
         self.store._db.close()
         self.temp.cleanup()
 
+    async def ok_data(self, response):
+        body = await response.json()
+        self.assertEqual(response.status, 200, body)
+        self.assertIs(body.get("success"), True, body)
+        return body.get("data")
+
+    async def ok_msg(self, response):
+        body = await response.json()
+        self.assertEqual(response.status, 200, body)
+        self.assertIs(body.get("success"), True, body)
+        return body.get("message")
+
+    async def fail_body(self, response):
+        body = await response.json()
+        self.assertEqual(response.status, 200, body)
+        self.assertIs(body.get("success"), False, body)
+        self.assertTrue(body.get("message"), body)
+        return body
+
     def form(self, *, image=True, **fields):
         form = FormData()
         form.add_field("kind", "3d")

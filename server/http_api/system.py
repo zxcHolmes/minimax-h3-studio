@@ -44,23 +44,27 @@ from model_catalog import (
 from model_provision import ACTIVE, BUNDLES, DEFAULT_HF_SOURCE, HF_SOURCES, ModelRequired
 from .auth import is_authenticated
 from .environment import require_inference_environment
-from .common import check_models, model_required
+from .common import APIError, check_models, model_required, respond_error, respond_json
 from server_settings import DURATION_RANGE, MAX_PROMPT
 
 log = logging.getLogger("h3")
+
+
+async def liveness(request):
+    return web.Response(text="OK", status=200)
 
 
 async def health(request):
     worker = request.app["worker"]
     settings = request.app["settings"]
     if settings.auth_password and not is_authenticated(request):
-        return web.json_response(
+        return respond_json(
             {"state": worker.state, "auth_required": True},
             headers={"Cache-Control": "no-store"},
         )
     environment = request.app.get("environment")
     mesh_key = getattr(getattr(worker.engine, "_mesh", None), "key", None)
-    return web.json_response(
+    return respond_json(
         {
             "state": worker.state,
             "setup_required": bool(environment and environment.setup_required),
@@ -117,7 +121,7 @@ async def presets(request):
     if request.app["models"] is not None:
         for tool in tools.values():
             tool["on_demand"] = True
-    return web.json_response(
+    return respond_json(
         {
             "default_hf_source": request.app["settings"].hf_source,
             "audio_tools": tools,
@@ -232,17 +236,14 @@ async def models(request):
         inventory = {"models": [], "storage": None} if include_storage else []
     else:
         inventory = await asyncio.to_thread(manager.inventory, model_source(request), include_storage=include_storage)
-    return web.json_response(inventory, headers={"Cache-Control": "no-store"})
+    return respond_json(inventory, headers={"Cache-Control": "no-store"})
 
 
 def model_source(request):
     default_source = request.app["settings"].hf_source or DEFAULT_HF_SOURCE
     source = request.query.get("source", default_source)
     if source not in HF_SOURCES:
-        raise web.HTTPBadRequest(
-            text='{"error": "Choose HF Mirror or Hugging Face (official)."}',
-            content_type="application/json",
-        )
+        raise APIError("Choose HF Mirror or Hugging Face (official).")
     return source
 
 
@@ -250,19 +251,19 @@ def model_target(request):
     manager = request.app["models"]
     key = request.match_info["id"]
     if manager is None or key not in BUNDLES:
-        raise web.HTTPNotFound()
+        raise APIError("model not found")
     return manager, key
 
 
 async def model(request):
     manager, key = model_target(request)
     info = await asyncio.to_thread(manager.view, key, probe=False, source=model_source(request))
-    return web.json_response(info, headers={"Cache-Control": "no-store"})
+    return respond_json(info, headers={"Cache-Control": "no-store"})
 
 
 async def pause_model(request):
     manager, key = model_target(request)
-    return web.json_response(await asyncio.to_thread(manager.pause, key, model_source(request)))
+    return respond_json(await asyncio.to_thread(manager.pause, key, model_source(request)))
 
 
 async def prepare_model(request):
@@ -271,24 +272,24 @@ async def prepare_model(request):
     try:
         await asyncio.to_thread(manager.prepare, key, source)
     except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=409)
+        return respond_error(str(exc))
     info = await asyncio.to_thread(manager.view, key, probe=False, source=source)
-    return web.json_response(info, status=202 if info["status"] in ACTIVE else 200)
+    return respond_json(info)
 
 
 async def unload(request):
     """Free the GPU for another program while idle; the next job reloads its models."""
     worker = request.app["worker"]
     if worker.state != "ready":
-        return web.json_response({"error": f"the engine is {worker.state}"}, status=503)
+        return respond_error(f"the engine is {worker.state}")
     if not worker.is_idle():
-        return web.json_response({"error": "jobs are running or queued"}, status=409)
+        return respond_error("jobs are running or queued")
     try:
         result = await asyncio.wrap_future(worker.call_if_idle(worker.engine.unload))
     except QueueBusy as exc:
-        return web.json_response({"error": str(exc)}, status=409)
+        return respond_error(str(exc))
     log.info("models unloaded %s", result)
-    return web.json_response(result)
+    return respond_json(result)
 
 
 DICTATE_MAX_SECONDS = 300
@@ -309,14 +310,14 @@ async def dictate(request):
     """Direct Qwen3-ASR voice recognition for prompt input; allowed only while the queue is idle."""
     worker = request.app["worker"]
     if worker.state != "ready":
-        return web.json_response({"error": f"the engine is {worker.state}"}, status=503)
+        return respond_error(f"the engine is {worker.state}")
     if not worker.is_idle():
         message = (
             "voice input is already in progress"
             if worker.dictating
             else "voice input is only available when the queue is idle"
         )
-        return web.json_response({"error": message}, status=409)
+        return respond_error(message)
     try:
         check_models(request, mode="asr", audio_model="qwen3_asr")
     except ModelRequired as exc:
@@ -328,10 +329,10 @@ async def dictate(request):
         language = base_options(form)["language"]
         media_upload(upload, max_seconds=DICTATE_MAX_SECONDS)
     except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return respond_error(str(exc))
     raw_bytes = upload.file.read()
     if not raw_bytes:
-        return web.json_response({"error": "the uploaded audio is empty"}, status=400)
+        return respond_error("the uploaded audio is empty")
     suffix = Path(upload.filename or "").suffix.lower()
     if suffix not in DICTATE_SUFFIXES:
         suffix = ".audio"
@@ -350,10 +351,10 @@ async def dictate(request):
         )
         result = await asyncio.wrap_future(future)
     except QueueBusy as exc:
-        return web.json_response({"error": str(exc)}, status=409)
+        return respond_error(str(exc))
     except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return respond_error(str(exc))
     except (MemoryPressure, RuntimeError) as exc:
-        return web.json_response({"error": str(exc)}, status=503)
+        return respond_error(str(exc))
     log.info("dictation done %.2fs -> %d chars", result.get("seconds", 0), len(result.get("text", "")))
-    return web.json_response(result)
+    return respond_json(result)

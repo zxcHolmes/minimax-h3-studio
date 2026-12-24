@@ -14,7 +14,7 @@ from model_catalog import LEGACY_PRESETS
 from server_settings import JOB_MODES, ServerSettings
 from job_worker import Worker
 from model_provision import ModelManager
-from http_api import auth, system, jobs, submissions, frontend, video_exports, environment as environment_api
+from http_api import auth, common, system, jobs, submissions, frontend, video_exports, environment as environment_api
 from studio_environment import StudioEnvironment
 from tls_certs import build_ssl_context
 
@@ -55,7 +55,7 @@ def make_app(settings=None, engine=None, *, start_worker=True, model_manager=Non
     if model_manager is None and (start_worker or manage_environment):
         model_manager = ModelManager(desired_settings)
     worker = Worker(store, engine, settings)
-    app = web.Application(client_max_size=256 * 1024**2, middlewares=[auth.auth_middleware])
+    app = web.Application(client_max_size=256 * 1024**2, middlewares=[auth.auth_middleware, common.api_error_middleware])
     if manage_environment:
         controller = StudioEnvironment(desired_settings, worker, data_issue)
         app["environment"] = controller
@@ -72,6 +72,7 @@ def make_app(settings=None, engine=None, *, start_worker=True, model_manager=Non
     app["settings"], app["store"], app["worker"] = settings, store, worker
     app["models"] = model_manager
     video_exports.setup(app)
+    app.router.add_get("/health", system.liveness)
     app.router.add_get("/api/auth/status", auth.status)
     app.router.add_post("/api/auth/login", auth.login)
     app.router.add_post("/api/auth/logout", auth.logout)

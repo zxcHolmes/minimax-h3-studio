@@ -95,7 +95,7 @@ class ModelProvisionTest(APIAppTestCase):
     async def wait_for(self, key, condition):
         for _ in range(80):
             response = await self.client.get(f"/api/models/{key}")
-            info = await response.json()
+            info = await self.ok_data(response)
             if condition(info):
                 return info
             await asyncio.sleep(0.05)
@@ -105,13 +105,12 @@ class ModelProvisionTest(APIAppTestCase):
         for query, host in (("", "hf-mirror.com"), ("?source=huggingface", "huggingface.co")):
             with patch("model_provision.asset_urls", asset_urls):
                 response = await self.client.get(f"/api/models/qwen3_tts_design{query}")
-            self.assertEqual(response.status, 200)
-            weights, = (await response.json())["files"]
+            weights, = (await self.ok_data(response))["files"]
             self.assertTrue(weights["download_url"].startswith(f"https://{host}/"))
             self.assertIn("/resolve/main/", weights["download_url"])
 
             response = await self.client.get(f"/api/models/soulx-singer-svc{query}")
-            first = (await response.json())["files"][0]
+            first = (await self.ok_data(response))["files"][0]
             self.assertRegex(first["download_url"], rf"^https://{re.escape(host)}/Soul-AILab/SoulX-Singer/resolve/[a-f0-9]{{40}}/model-svc\.pt$")
 
     async def test_music_models_use_their_own_weights_and_duration_limits(self):
@@ -119,27 +118,25 @@ class ModelProvisionTest(APIAppTestCase):
         model = "ace-music-v1-flash"
         music = {"kind": "music", "prompt": "A jazz instrumental", "duration": "600"}
         response = await self.client.post("/api/jobs", data=music)
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         response = await self.client.post("/api/jobs", data={**music, "audio_model": model})
-        self.assertEqual(response.status, 409)
-        self.assertEqual((await response.json())["model_id"], model)
+        self.assertEqual((await self.fail_body(response))["data"]["model_id"], model)
         self.assertEqual(self.store.count(), 0)
 
         checkpoint = self.put(model)
         self.assertEqual(checkpoint.parent.name, "checkpoints")
         response = await self.client.post("/api/jobs", data={**music, "audio_model": model})
-        self.assertEqual(response.status, 201)
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual(job["audio_model"], model)
         self.assertEqual(job["models"]["unet"], checkpoint.name)
         self.assertEqual(job["models"]["sampler"], "ab3")
 
         response = await self.client.post("/api/jobs", data={**music, "audio_model": model, "lyrics": "a" * 4096})
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         self.assertEqual(self.store.count(), 1)
         legacy = self.store.create(mode="t2m", prompt="A saved song")
         response = await self.client.get(f"/api/jobs/{legacy['id']}")
-        self.assertEqual((await response.json())["audio_model"], "minimax-music-3")
+        self.assertEqual((await self.ok_data(response))["audio_model"], "minimax-music-3")
 
     async def test_trellis_reuses_pixal_dependencies_and_requires_its_own_variant(self):
         self.put("pixal3d")
@@ -151,15 +148,13 @@ class ModelProvisionTest(APIAppTestCase):
             info = self.manager.view(key, probe=False)
             self.assertEqual([row["name"] for row in info["files"] if not row["ready"]], [model_file])
             response = await self.client.post("/api/jobs", data=self.form(mesh_model=key))
-            self.assertEqual(response.status, 409)
-            self.assertEqual((await response.json())["models_url"], f"/models#{key}")
+            self.assertEqual((await self.fail_body(response))["data"]["models_url"], f"/models#{key}")
         self.assertEqual(list(self.settings.uploads.iterdir()), [])
 
         self.put("trellis2-int8")
         self.assertEqual(self.manager.view("trellis2-bf16", probe=False)["status"], "missing")
         response = await self.client.post("/api/jobs", data=self.form(mesh_model="trellis2-int8"))
-        self.assertEqual(response.status, 201, await response.text())
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual(job["mode"], "i23d")
         self.assertEqual(job["mesh_model"], "trellis2-int8")
         self.assertEqual(job["mesh_options"]["mesh_model"], "trellis2-int8")
@@ -177,15 +172,13 @@ class ModelProvisionTest(APIAppTestCase):
             return fields
 
         missing = await self.client.post("/api/jobs", data=form())
-        self.assertEqual(missing.status, 409)
-        self.assertEqual((await missing.json())["models_url"], "/models#wevisone-vl-2b")
+        self.assertEqual((await self.fail_body(missing))["data"]["models_url"], "/models#wevisone-vl-2b")
         self.assertEqual(list(self.settings.uploads.iterdir()), [])
         self.put("wevisone-vl-2b")
         invalid = await self.client.post("/api/jobs", data=form("unsupported"))
-        self.assertEqual(invalid.status, 400)
+        await self.fail_body(invalid)
         response = await self.client.post("/api/jobs", data=form())
-        self.assertEqual(response.status, 201)
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual((job["mode"], job["preset"], job["image_model"]), ("vision", "segmentation", "wevisone-vl-2b"))
         self.assertEqual((job["width"], job["height"]), (64, 32))
         self.worker.engine.analyze_image = lambda **kw: {
@@ -198,13 +191,13 @@ class ModelProvisionTest(APIAppTestCase):
         for name in ("objects.json", "mask-1.png", "object-1.png"):
             (output / name).touch()
         response = await self.client.get("/api/jobs?kind=vision")
-        finished, = await response.json()
+        finished, = (await self.ok_data(response))["list"]
         prefix = f"/files/pictures/vision/{job['id']}/"
         self.assertEqual(finished["picture_url"], prefix + "object-1.png")
         self.assertEqual(finished["vision"]["objects"][0]["mask_url"], prefix + "mask-1.png")
         self.assertEqual(finished["vision"]["json_url"], prefix + "objects.json")
         deleted = await self.client.delete(f"/api/jobs/{job['id']}")
-        self.assertEqual(deleted.status, 200)
+        await self.ok_msg(deleted)
         self.assertFalse(output.exists())
         self.assertFalse((self.settings.uploads / job["image"]).exists())
 
@@ -229,8 +222,7 @@ class ModelProvisionTest(APIAppTestCase):
             if file["location"] != str(alias)
         ]
         response = await self.client.get("/api/models?storage=1")
-        self.assertEqual(response.status, 200)
-        storage = (await response.json())["storage"]
+        storage = (await self.ok_data(response))["storage"]
         self.assertEqual(storage, {
             "installed_bytes": sum(path.stat().st_blocks * 512 for path in expected_paths),
             "partial_bytes": partial.stat().st_blocks * 512,
@@ -240,12 +232,11 @@ class ModelProvisionTest(APIAppTestCase):
         self.put("video-fasth3-v2")
         missing = self.put("moss", leave_first_missing=True)
         response = await self.client.get("/api/models")
-        self.assertEqual(response.status, 200)
+        await self.ok_data(response)
         await self.wait_for("moss", lambda view: view["files"][0]["size"] == len(WEIGHT))
 
         response = await self.client.post("/api/jobs", data={"kind": "image", "prompt": "Moon"})
-        self.assertEqual(response.status, 409)
-        self.assertEqual((await response.json())["models_url"], "/models#moss")
+        self.assertEqual((await self.fail_body(response))["data"]["models_url"], "/models#moss")
         self.assertEqual(self.store.queued_ids(), [])
         self.assertEqual(self.source.offsets, [])
 
@@ -258,18 +249,16 @@ class ModelProvisionTest(APIAppTestCase):
         form.add_field("prompt", "Make the sky blue")
         form.add_field("image", image.getvalue(), filename="sky.png", content_type="image/png")
         response = await self.client.post("/api/jobs", data=form)
-        self.assertEqual(response.status, 409)
+        await self.fail_body(response)
         self.assertEqual(list(self.settings.uploads.iterdir()), [])
 
         invalid = await self.client.post("/api/models/moss/prepare?source=other")
-        self.assertEqual(invalid.status, 400)
+        await self.fail_body(invalid)
         response = await self.client.post("/api/models/moss/prepare")
-        self.assertEqual(response.status, 202)
-        self.assertEqual((await response.json())["source"], "hf-mirror")
+        self.assertEqual((await self.ok_data(response))["source"], "hf-mirror")
         await self.wait_for("moss", lambda view: 0 < view["files"][0]["downloaded"] < len(WEIGHT))
         response = await self.client.post("/api/jobs", data={"prompt": "Clouds", "lora": "fasth3-v2"})
-        self.assertEqual(response.status, 201)
-        self.assertEqual(self.store.queued_ids(), [(await response.json())["id"]])
+        self.assertEqual(self.store.queued_ids(), [(await self.ok_data(response))["id"]])
         self.assertFalse(missing.exists())
 
         await self.client.post("/api/models/moss/pause")
@@ -279,8 +268,7 @@ class ModelProvisionTest(APIAppTestCase):
         self.assertLess(offset, len(WEIGHT))
         self.assertFalse(missing.exists())
         response = await self.client.post("/api/models/moss/prepare?source=huggingface")
-        self.assertEqual(response.status, 202)
-        self.assertEqual((await response.json())["source"], "huggingface")
+        self.assertEqual((await self.ok_data(response))["source"], "huggingface")
         ready = await self.wait_for("moss", lambda view: view["status"] == "ready")
         self.assertEqual(ready["files"][0]["location"], str(missing))
         self.assertEqual(ready["files"][0]["size"], len(WEIGHT))
@@ -289,7 +277,7 @@ class ModelProvisionTest(APIAppTestCase):
                          ["https://hf-mirror.com", "https://huggingface.co"])
         self.assertEqual(missing.read_bytes(), WEIGHT)
         response = await self.client.post("/api/jobs", data={"kind": "image", "prompt": "Moon"})
-        self.assertEqual(response.status, 201)
+        await self.ok_data(response)
 
 
     async def test_retry_uses_partial_after_connection_loss(self):

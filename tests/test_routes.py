@@ -13,27 +13,28 @@ class RoutesTests(APIAppTestCase):
         self.store.update(boundary["id"], created_at=20)
         self.store.update(old["id"], created_at=5)
         response = await self.client.get("/api/jobs", params={"kind": "video", "limit": 2})
-        self.assertEqual([job["id"] for job in await response.json()], [newest["id"], boundary["id"]])
+        data = await self.ok_data(response)
+        self.assertEqual([job["id"] for job in data["list"]], [newest["id"], boundary["id"]])
         self.store.create(mode="t2v", prompt="new submission")
         self.store.create(mode="t2i", prompt="excluded", image_model="moss")
         self.store.delete(boundary["id"])
         response = await self.client.get(
             "/api/jobs", params={"kind": "video", "before": f"20,{boundary['id']}", "limit": 2}
         )
-        self.assertEqual(response.status, 200)
-        self.assertEqual([job["id"] for job in await response.json()], [middle["id"], old["id"]])
+        data = await self.ok_data(response)
+        self.assertEqual([job["id"] for job in data["list"]], [middle["id"], old["id"]])
         response = await self.client.get("/api/jobs", params={"before": "nan,invalid"})
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
 
     async def test_cancel_delete_and_upscale_routes_use_injected_paths(self):
         response = await self.client.post("/api/jobs", data=self.form(seed=42))
-        job = await response.json()
+        job = await self.ok_data(response)
         uploaded = self.settings.uploads / job["image"]
         response = await self.client.post(f"/api/jobs/{job['id']}/cancel")
-        self.assertEqual(response.status, 200)
+        await self.ok_msg(response)
         self.assertEqual(self.store.get(job["id"])["status"], "canceled")
         response = await self.client.delete(f"/api/jobs/{job['id']}")
-        self.assertEqual(response.status, 200)
+        await self.ok_msg(response)
         self.assertFalse(uploaded.exists())
         source = self.store.create(
             mode="t2v",
@@ -48,33 +49,31 @@ class RoutesTests(APIAppTestCase):
             f"/api/jobs/{source['id']}/upscale",
             data={},
         )
-        self.assertEqual(response.status, 201, await response.text())
-        upscale = await response.json()
+        upscale = await self.ok_data(response)
         self.assertEqual(upscale["source"], source["id"])
         self.assertEqual((upscale["upscaler"], upscale["preset"]), ("relayvsr", "2x"))
         response = await self.client.post(
             f"/api/jobs/{source['id']}/upscale",
             data={"upscaler": "flashvsr", "target": "1080p"},
         )
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         response = await self.client.post(
             f"/api/jobs/{source['id']}/upscale",
             data={"upscaler": "relayvsr", "target": "2x"},
         )
-        self.assertEqual(response.status, 201, await response.text())
-        upscale = await response.json()
+        upscale = await self.ok_data(response)
         self.assertEqual((upscale["width"], upscale["height"]), (1920, 1088))
         self.assertEqual(upscale["models"]["unet"], "relayvsr_x2_lightx2v_int8_convrot.safetensors")
         response = await self.client.post(
             f"/api/jobs/{source['id']}/upscale",
             data={"upscaler": "relayvsr", "target": "4x"},
         )
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         response = await self.client.post(
             f"/api/jobs/{source['id']}/upscale",
             data={"upscaler": "relayvsr", "target": "1080p"},
         )
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         large = self.store.create(
             mode="t2v", prompt="large", video="large.mp4", width=2136, height=1200
         )
@@ -83,7 +82,7 @@ class RoutesTests(APIAppTestCase):
             f"/api/jobs/{large['id']}/upscale",
             data={"upscaler": "relayvsr", "target": "2x"},
         )
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
 
     async def test_upscale_upload_queues_an_uploaded_video(self):
         import av
@@ -110,8 +109,7 @@ class RoutesTests(APIAppTestCase):
             return form
 
         response = await self.client.post("/api/upscale", data=upload(upscaler="relayvsr", target="2x"))
-        self.assertEqual(response.status, 201, await response.text())
-        job = await response.json()
+        job = await self.ok_data(response)
         stored = self.store.get(job["id"])
         self.assertEqual(stored["mode"], "upscale")
         self.assertIsNone(stored["source"])
@@ -119,6 +117,6 @@ class RoutesTests(APIAppTestCase):
         self.assertEqual((job["width"], job["height"]), (128, 96))
 
         response = await self.client.post("/api/upscale", data={"upscaler": "relayvsr", "target": "2x"})
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         response = await self.client.post("/api/upscale", data=upload(upscaler="relayvsr", target="1080p"))
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)

@@ -51,21 +51,27 @@ class AuthAndHfSourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status, 200)
         self.assertIn("studio", await res.text())
 
+        # Liveness probe returns 200 OK without auth.
+        res = await self.client.get("/health")
+        self.assertEqual(res.status, 200)
+        self.assertEqual(await res.text(), "OK")
+
         # Auth status reports enabled + unauthenticated.
         res = await self.client.get("/api/auth/status")
         self.assertEqual(res.status, 200)
-        self.assertEqual(await res.json(), {"enabled": True, "authenticated": False})
+        self.assertEqual(await res.json(), {"success": True, "data": {"enabled": True, "authenticated": False}})
 
         # Health returns minimal state without leaking details (keeps healthchecks working).
         res = await self.client.get("/api/health")
         self.assertEqual(res.status, 200)
-        self.assertEqual(await res.json(), {"state": "ready", "auth_required": True})
+        self.assertEqual(await res.json(), {"success": True, "data": {"state": "ready", "auth_required": True}})
 
         # Protected API & static file endpoints reject unauthenticated requests.
         for path in ("/api/presets", "/api/jobs", "/api/models", "/files/pictures/sample.png"):
             res = await self.client.get(path)
             self.assertEqual(res.status, 401, path)
             data = await res.json()
+            self.assertIs(data["success"], False)
             self.assertTrue(data["auth_required"])
 
     async def test_login_cookie_and_logout_lifecycle(self):
@@ -90,7 +96,7 @@ class AuthAndHfSourceTests(unittest.IsolatedAsyncioTestCase):
             json={"password": "super-secret-password"},
         )
         self.assertEqual(ok.status, 200)
-        self.assertEqual((await ok.json())["authenticated"], True)
+        self.assertEqual((await ok.json())["data"]["authenticated"], True)
         cookie = ok.cookies.get(COOKIE_NAME)
         self.assertIsNotNone(cookie)
         self.assertTrue(cookie["httponly"])
@@ -99,12 +105,12 @@ class AuthAndHfSourceTests(unittest.IsolatedAsyncioTestCase):
         # Authenticated session can fetch presets, full health, and media files.
         presets = await self.client.get("/api/presets")
         self.assertEqual(presets.status, 200)
-        presets_data = await presets.json()
+        presets_data = (await presets.json())["data"]
         self.assertEqual(presets_data["default_hf_source"], "huggingface")
 
         health = await self.client.get("/api/health")
         self.assertEqual(health.status, 200)
-        health_data = await health.json()
+        health_data = (await health.json())["data"]
         self.assertEqual(health_data["state"], "ready")
         self.assertNotIn("auth_required", health_data)
         self.assertIn("transport", health_data)
@@ -170,11 +176,11 @@ class AuthDisabledDefaultTests(unittest.IsolatedAsyncioTestCase):
     async def test_auth_disabled_preserves_open_access(self):
         status = await self.client.get("/api/auth/status")
         self.assertEqual(status.status, 200)
-        self.assertEqual(await status.json(), {"enabled": False, "authenticated": True})
+        self.assertEqual(await status.json(), {"success": True, "data": {"enabled": False, "authenticated": True}})
 
         presets = await self.client.get("/api/presets")
         self.assertEqual(presets.status, 200)
-        self.assertEqual((await presets.json())["default_hf_source"], "hf-mirror")
+        self.assertEqual((await presets.json())["data"]["default_hf_source"], "hf-mirror")
 
 
 class ColabAssetsTests(unittest.TestCase):

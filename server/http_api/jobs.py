@@ -18,7 +18,7 @@ from model_catalog import (
 from server_settings import HISTORY_KINDS, JOB_MODES, MAX_SEED
 from job_views import job_view, queue_positions
 from .environment import require_inference_environment
-from .common import bad_request, check_models, model_required
+from .common import APIError, bad_request, check_models, model_required, respond_json, respond_message
 from model_provision import ModelRequired
 from job_uploads import read_video, save_upload
 from h3_jobs import ACTIVE
@@ -32,11 +32,20 @@ async def list_jobs(request):
     kind = request.query.get("kind")
     if kind is not None and kind not in HISTORY_KINDS:
         return bad_request("kind must be one of " + ", ".join(HISTORY_KINDS))
+    has_page = "page" in request.query or "page_size" in request.query
     try:
-        limit = max(1, min(int(request.query.get("limit", "60")), 500))
-        offset = max(int(request.query.get("offset", "0")), 0)
+        if has_page:
+            page = max(int(request.query.get("page", "1")), 1)
+            page_size = max(1, min(int(request.query.get("page_size", "20")), 500))
+            limit = page_size
+            offset = (page - 1) * page_size
+        else:
+            limit = max(1, min(int(request.query.get("limit", "60")), 500))
+            offset = max(int(request.query.get("offset", "0")), 0)
+            page_size = limit
+            page = (offset // limit) + 1
     except ValueError:
-        return bad_request("limit and offset must be integers")
+        return bad_request("limit, offset, page, and page_size must be integers")
     before = request.query.get("before")
     if before is not None:
         try:
@@ -55,23 +64,28 @@ async def list_jobs(request):
         return bad_request("audio_model requires a known model for the selected speech, asr, or music history kind")
     modes = HISTORY_KINDS[kind] if kind else JOB_MODES
     positions = queue_positions(store)
-    return web.json_response(
-        [job_view(j, positions) for j in store.list(limit, offset, modes=modes, image_model=image_model, audio_model=audio_model, before=before)],
-        headers={"X-Total-Count": str(store.count(modes=modes, image_model=image_model, audio_model=audio_model))},
+    items = [
+        job_view(j, positions)
+        for j in store.list(limit, offset, modes=modes, image_model=image_model, audio_model=audio_model, before=before)
+    ]
+    total = store.count(modes=modes, image_model=image_model, audio_model=audio_model)
+    return respond_json(
+        {"list": items, "total": total, "page": page, "page_size": page_size},
+        headers={"X-Total-Count": str(total)},
     )
 
 
 def requested_job(request):
     job = request.app["store"].get(request.match_info["id"])
     if not job or job["mode"] not in JOB_MODES:
-        raise web.HTTPNotFound()
+        raise APIError("job not found")
     return job
 
 
 async def get_job(request):
     store = request.app["store"]
     job = requested_job(request)
-    return web.json_response(job_view(job, queue_positions(store)))
+    return respond_json(job_view(job, queue_positions(store)))
 
 
 # Longest uploaded video accepted for upscaling: decoded source and output
@@ -103,7 +117,7 @@ def queue(request, job):
     worker = request.app["worker"]
     if worker.state == "ready":
         worker.queue.put(job["id"])
-    return web.json_response(job_view(job, queue_positions(request.app["store"])), status=201)
+    return respond_json(job_view(job, queue_positions(request.app["store"])))
 
 
 async def upscale_job(request):
@@ -177,7 +191,7 @@ async def cancel_job(request):
         store.update(job["id"], status="canceled", finished_at=time.time())
     elif job["status"] == "running":
         worker.cancel(job["id"])
-    return web.json_response({"ok": True})
+    return respond_message("job canceled")
 
 
 async def delete_job(request):
@@ -208,4 +222,4 @@ async def delete_job(request):
         if name:
             (folder / name).unlink(missing_ok=True)
     store.delete(job["id"])
-    return web.json_response({"ok": True})
+    return respond_message("job deleted")

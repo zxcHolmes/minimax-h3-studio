@@ -47,7 +47,7 @@ class TLSCertsTests(unittest.IsolatedAsyncioTestCase):
             off_client = TestClient(TestServer(off_app))
             await off_client.start_server()
             try:
-                health = await (await off_client.get("/api/health")).json()
+                health = (await (await off_client.get("/api/health")).json())["data"]
                 self.assertEqual(
                     health["transport"],
                     {"http_port": 8190, "https_port": None, "ca_url": None},
@@ -71,7 +71,7 @@ class TLSCertsTests(unittest.IsolatedAsyncioTestCase):
             on_client = TestClient(TestServer(on_app))
             await on_client.start_server()
             try:
-                health = await (await on_client.get("/api/health")).json()
+                health = (await (await on_client.get("/api/health")).json())["data"]
                 self.assertEqual(
                     health["transport"],
                     {"http_port": 8190, "https_port": 8443, "ca_url": "/ca.crt"},

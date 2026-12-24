@@ -244,37 +244,40 @@ class VideoSpeedupApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_presets_and_sol_vae_provisioning(self):
         self._install_bundle("video-larryvrh-v4")
-        presets = await (await self.client.get("/api/presets")).json()
+        presets = (await (await self.client.get("/api/presets")).json())["data"]
         self.assertEqual([v["id"] for v in presets["video_vaes"]], ["standard", "sol"])
         self.assertFalse(presets["sol_vae_ready"])
         self.assertEqual([r["id"] for r in presets["ref_video_resolutions"]], ["match", "544p", "384p"])
 
         # Standard VAE works without Sol-H3-VAE installed.
         res = await self.client.post("/api/jobs", data={"prompt": "A cat walking"})
-        self.assertEqual(res.status, 201)
-        job = await res.json()
+        self.assertEqual(res.status, 200)
+        body = await res.json()
+        self.assertIs(body["success"], True)
+        job = body["data"]
         self.assertIsNone(job["video_vae"])
         self.assertEqual(job["models"]["vae"], VIDEO_VAE)
 
-        # Sol-H3-VAE returns 409 until downloaded.
+        # Sol-H3-VAE returns success=False until downloaded.
         res = await self.client.post(
             "/api/jobs", data={"prompt": "A cat walking", "video_vae": "sol"}
         )
-        self.assertEqual(res.status, 409)
+        self.assertEqual(res.status, 200)
         body = await res.json()
-        self.assertEqual(body["model_id"], "video-sol-vae")
-        self.assertEqual(body["models_url"], "/models#video-sol-vae")
+        self.assertIs(body["success"], False)
+        self.assertEqual(body["data"]["model_id"], "video-sol-vae")
+        self.assertEqual(body["data"]["models_url"], "/models#video-sol-vae")
 
         # Once installed, presets report ready and submission succeeds.
         self._install_bundle("video-sol-vae")
-        presets = await (await self.client.get("/api/presets")).json()
+        presets = (await (await self.client.get("/api/presets")).json())["data"]
         self.assertTrue(presets["sol_vae_ready"])
 
         res = await self.client.post(
             "/api/jobs", data={"prompt": "A cat walking", "video_vae": "sol"}
         )
-        self.assertEqual(res.status, 201)
-        job = await res.json()
+        self.assertEqual(res.status, 200)
+        job = (await res.json())["data"]
         self.assertEqual(job["video_vae"], "sol")
         self.assertEqual(job["models"]["vae"], SOL_VIDEO_VAE)
 
@@ -285,12 +288,14 @@ class VideoSpeedupApiTests(unittest.IsolatedAsyncioTestCase):
         res = await self.client.post(
             "/api/jobs", data={"prompt": "Test", "video_vae": "unknown"}
         )
-        self.assertEqual(res.status, 400)
+        self.assertEqual(res.status, 200)
+        self.assertIs((await res.json())["success"], False)
 
         res = await self.client.post(
             "/api/jobs", data={"prompt": "Test", "ref_video_resolution": "1080p"}
         )
-        self.assertEqual(res.status, 400)
+        self.assertEqual(res.status, 200)
+        self.assertIs((await res.json())["success"], False)
 
         # Stored for ref2va jobs, omitted for fl2va jobs.
         res = await self.client.post(
@@ -301,14 +306,14 @@ class VideoSpeedupApiTests(unittest.IsolatedAsyncioTestCase):
                 "ref_video_resolution": "384p",
             },
         )
-        self.assertEqual(res.status, 201)
-        self.assertEqual((await res.json())["ref_video_resolution"], "384p")
+        self.assertEqual(res.status, 200)
+        self.assertEqual((await res.json())["data"]["ref_video_resolution"], "384p")
 
         res = await self.client.post(
             "/api/jobs", data={"prompt": "T2V test", "ref_video_resolution": "384p"}
         )
-        self.assertEqual(res.status, 201)
-        self.assertIsNone((await res.json())["ref_video_resolution"])
+        self.assertEqual(res.status, 200)
+        self.assertIsNone((await res.json())["data"]["ref_video_resolution"])
 
         # pi-H3 DWD skips video VAE decoder and does not require Sol-H3-VAE even if sent.
         self._install_bundle("video-pih3-1.5-2step-dwd")
@@ -320,8 +325,8 @@ class VideoSpeedupApiTests(unittest.IsolatedAsyncioTestCase):
                 "video_vae": "sol",
             },
         )
-        self.assertEqual(res.status, 201)
-        job = await res.json()
+        self.assertEqual(res.status, 200)
+        job = (await res.json())["data"]
         self.assertIsNone(job["video_vae"])
         self.assertEqual(job["models"]["vae"], "DWD")
         self.assertTrue(job["models"]["dwd"])

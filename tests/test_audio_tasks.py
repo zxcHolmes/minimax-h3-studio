@@ -60,8 +60,7 @@ class AudioAPITests(APIAppTestCase):
                     **fields,
                 ),
             )
-            self.assertEqual(r.status, 201, await r.text())
-            j = await r.json()
+            j = await self.ok_data(r)
             self.assertEqual(j["mode"], "tts")
             self.assertEqual(j["models"]["backend"], "cuda")
         r = await self.client.post(
@@ -70,8 +69,7 @@ class AudioAPITests(APIAppTestCase):
                 "asr", upload="media", audio_model="qwen3_asr", timestamps="word"
             ),
         )
-        self.assertEqual(r.status, 201, await r.text())
-        j = await r.json()
+        j = await self.ok_data(r)
         self.assertEqual(j["duration"], 1)
         self.assertEqual(j["audio_options"]["timestamps"], "word")
         self.assertTrue(j["input_media_url"].startswith("/files/uploads/"))
@@ -92,7 +90,7 @@ class AudioAPITests(APIAppTestCase):
         ]
         for data in cases:
             r = await self.client.post("/api/jobs", data=data)
-            self.assertEqual(r.status, 400, await r.text())
+            await self.fail_body(r)
         self.assertEqual(self.store.count(), 0)
         self.assertEqual(list(self.settings.uploads.iterdir()), [])
 
@@ -106,7 +104,7 @@ class AudioAPITests(APIAppTestCase):
                 instruction="a warm cheerful voice",
             ),
         )
-        self.assertEqual(invalid.status, 400)
+        await self.fail_body(invalid)
         valid = await self.client.post(
             "/api/jobs",
             data=form(
@@ -116,9 +114,8 @@ class AudioAPITests(APIAppTestCase):
                 instruction="女，青年，中音调",
             ),
         )
-        self.assertEqual(valid.status, 201, await valid.text())
         self.assertEqual(
-            (await valid.json())["audio_options"]["instruction"],
+            (await self.ok_data(valid))["audio_options"]["instruction"],
             "female, young adult, moderate pitch",
         )
 
@@ -146,8 +143,7 @@ class AudioAPITests(APIAppTestCase):
             content_type="audio/webm",
         )
         response = await self.client.post("/api/jobs", data=data)
-        self.assertEqual(response.status, 201, await response.text())
-        self.assertAlmostEqual((await response.json())["duration"], 1, delta=0.1)
+        self.assertAlmostEqual((await self.ok_data(response))["duration"], 1, delta=0.1)
 
     async def test_retired_model_history_stays_readable_without_reenabling_it(self):
         job = self.store.create(
@@ -157,12 +153,11 @@ class AudioAPITests(APIAppTestCase):
             refs=[],
         )
         response = await self.client.get("/api/jobs/" + job["id"])
-        self.assertEqual(response.status, 200)
-        self.assertTrue((await response.json())["models"]["retired"])
+        self.assertTrue((await self.ok_data(response))["models"]["retired"])
         response = await self.client.post(
             "/api/jobs", data=form("asr", upload="media", audio_model="vibevoice_asr")
         )
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
 
     async def test_history_worker_results_and_deletion(self):
         engine = SimpleNamespace(
@@ -178,9 +173,9 @@ class AudioAPITests(APIAppTestCase):
         r = await self.client.post(
             "/api/jobs", data=form(prompt="hello", audio_model="qwen3_tts")
         )
-        speech = await r.json()
+        speech = await self.ok_data(r)
         worker._run_one(speech["id"])
-        view = await (await self.client.get("/api/jobs/" + speech["id"])).json()
+        view = await self.ok_data(await self.client.get("/api/jobs/" + speech["id"]))
         self.assertTrue(view["audio_url"].startswith("/files/speech/"))
         self.assertEqual(
             engine.generate_speech.call_args.kwargs["audio_path"].parent,
@@ -189,19 +184,19 @@ class AudioAPITests(APIAppTestCase):
         r = await self.client.post(
             "/api/jobs", data=form("asr", upload="media", audio_model="qwen3_asr")
         )
-        asr = await r.json()
+        asr = await self.ok_data(r)
         worker._run_one(asr["id"])
         (self.settings.transcripts / "test.txt").write_text("hello")
         response = await self.client.get("/api/jobs?kind=asr&audio_model=qwen3_asr")
-        result = await response.json()
+        result = (await self.ok_data(response))["list"]
         self.assertEqual(len(result), 1)
         self.assertEqual(
             result[0]["transcript_urls"]["txt"], "/files/transcripts/test.txt"
         )
         response = await self.client.get("/api/jobs?kind=speech&audio_model=voxcpm2")
-        self.assertEqual(await response.json(), [])
+        self.assertEqual((await self.ok_data(response))["list"], [])
         response = await self.client.delete("/api/jobs/" + asr["id"])
-        self.assertEqual(response.status, 200)
+        await self.ok_msg(response)
         self.assertFalse((self.settings.transcripts / "test.txt").exists())
         self.assertFalse((self.settings.uploads / asr["input_media"]).exists())
 
@@ -431,8 +426,7 @@ class DictationTests(APIAppTestCase):
         runner = asyncio.create_task(run_one_queued_task())
         r = await self.client.post("/api/dictate", data=self._audio_form(language="zh"))
         await runner
-        self.assertEqual(r.status, 200, await r.text())
-        body = await r.json()
+        body = await self.ok_data(r)
         self.assertEqual(body["text"], "一只小红熊猫在雪地里奔跑。")
         self.assertEqual(seen, [(True, ".wav", "zh")])
         self.assertEqual(self.store.count(), 0)
@@ -440,51 +434,51 @@ class DictationTests(APIAppTestCase):
         self.assertFalse(self.worker.dictating)
 
     async def test_dictate_rejects_when_queue_not_idle_or_not_ready(self):
-        # Engine not ready -> 503
+        # Engine not ready
         self.worker.state = "loading"
         r = await self.client.post("/api/dictate", data=self._audio_form())
-        self.assertEqual(r.status, 503)
+        await self.fail_body(r)
         self.worker.state = "ready"
 
-        # Running job -> 409
+        # Running job
         self.worker.running_id = "job-1"
         r = await self.client.post("/api/dictate", data=self._audio_form())
-        self.assertEqual(r.status, 409)
+        await self.fail_body(r)
         self.worker.running_id = None
 
-        # Pooled speech job -> 409
+        # Pooled speech job
         self.worker.speech_jobs["speech-1"] = False
         r = await self.client.post("/api/dictate", data=self._audio_form())
-        self.assertEqual(r.status, 409)
+        await self.fail_body(r)
         self.worker.speech_jobs.clear()
 
-        # Dictation already in progress -> 409 (and /api/health reports dictating, /api/unload rejects)
+        # Dictation already in progress (/api/health reports dictating, /api/unload rejects)
         self.worker.engine.family = None
         self.worker.engine.unet = None
         self.worker.dictating = True
-        health = await (await self.client.get("/api/health")).json()
+        health = await self.ok_data(await self.client.get("/api/health"))
         self.assertTrue(health["dictating"])
         r = await self.client.post("/api/dictate", data=self._audio_form())
-        self.assertEqual(r.status, 409)
+        await self.fail_body(r)
         unload = await self.client.post("/api/unload")
-        self.assertEqual(unload.status, 409)
+        await self.fail_body(unload)
         self.worker.dictating = False
 
-        # Queued job in store -> 409
+        # Queued job in store
         self.store.create(mode="t2v", prompt="queued job")
         r = await self.client.post("/api/dictate", data=self._audio_form())
-        self.assertEqual(r.status, 409)
+        await self.fail_body(r)
 
     async def test_dictate_validates_upload_and_maps_runtime_errors(self):
         import asyncio
         from engine_errors import MemoryPressure
 
         r = await self.client.post("/api/dictate", data=self._audio_form(data=False))
-        self.assertEqual(r.status, 400)
+        await self.fail_body(r)
         r = await self.client.post("/api/dictate", data=self._audio_form(data=b"not audio"))
-        self.assertEqual(r.status, 400)
+        await self.fail_body(r)
         r = await self.client.post("/api/dictate", data=self._audio_form(language="123!"))
-        self.assertEqual(r.status, 400)
+        await self.fail_body(r)
 
         for exc in (RuntimeError("audio.cpp is not configured"), MemoryPressure("OOM")):
             self.worker.engine.dictate = Mock(side_effect=exc)
@@ -497,7 +491,7 @@ class DictationTests(APIAppTestCase):
             runner = asyncio.create_task(drain())
             r = await self.client.post("/api/dictate", data=self._audio_form())
             await runner
-            self.assertEqual(r.status, 503, await r.text())
+            await self.fail_body(r)
             self.assertFalse(self.worker.dictating)
 
     def test_audio_cpp_dictate_calls_qwen3_asr_without_timestamps(self):

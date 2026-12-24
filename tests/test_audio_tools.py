@@ -68,24 +68,23 @@ class AudioToolsTest(APIAppTestCase):
         return await self.client.post("/api/jobs", data=form)
 
     async def test_cover_submission_worker_and_cleanup(self):
-        self.assertEqual((await self.post("cover", reference=True)).status, 400)
+        await self.fail_body(await self.post("cover", reference=True))
         self.install_fixture(SOULX)
         with patch("audio_tools_catalog.ffmpeg_path", return_value="ffmpeg"):
-            presets = await (await self.client.get("/api/presets")).json()
+            presets = await self.ok_data(await self.client.get("/api/presets"))
             self.assertTrue(presets["audio_tools"]["cover"]["available"])
             self.assertEqual(
                 presets["audio_tools"]["cover"]["vocal_gain_db"]["default"], 3
             )
             self.assertFalse(presets["audio_tools"]["audio_edit"]["available"])
-            self.assertEqual((await self.post("cover")).status, 400)
+            await self.fail_body(await self.post("cover"))
             for invalid in ("nan", "13", "loud"):
                 rejected = await self.post(
                     "cover", reference=True, vocal_gain_db=invalid
                 )
-                self.assertEqual(rejected.status, 400)
+                await self.fail_body(rejected)
             response = await self.post("cover", reference=True, source_type="mix")
-            self.assertEqual(response.status, 201)
-            job = await response.json()
+            job = await self.ok_data(response)
             self.assertEqual(job["prompt"], "song.wav")
             self.assertEqual(job["audio_options"]["vocal_gain_db"], 3)
             runner = Path(self.temp.name) / "cover.py"
@@ -99,40 +98,33 @@ class AudioToolsTest(APIAppTestCase):
             self.worker.engine.process_audio = audio_tools.run
             with patch.object(audio_tools, "RUNNER", runner):
                 await asyncio.to_thread(self.worker._run_one, job["id"])
-        history = await (await self.client.get("/api/jobs?kind=cover")).json()
+        history = (await self.ok_data(await self.client.get("/api/jobs?kind=cover")))["list"]
         job = history[0]
         self.assertEqual(job["status"], "done")
         self.assertEqual(job["result"]["seconds"], 3)
         paths = [job["audio_url"], job["reference_audio_url"], job["input_media_url"]]
         for url in paths:
             self.assertEqual((await self.client.get(url)).status, 200)
-        self.assertEqual(
-            (await self.client.delete(f"/api/jobs/{job['id']}")).status, 200
-        )
+        await self.ok_msg(await self.client.delete(f"/api/jobs/{job['id']}"))
         for url in paths:
             self.assertEqual((await self.client.get(url)).status, 404)
 
     async def test_auk_form_and_running_cancel(self):
         self.install_fixture(AUK)
         with patch("audio_tools_catalog.ffmpeg_path", return_value="ffmpeg"):
-            self.assertEqual(
-                (await self.post("audio_edit", seconds=16, edit_task="extract")).status,
-                400,
+            await self.fail_body(
+                await self.post("audio_edit", seconds=16, edit_task="extract")
             )
-            self.assertEqual(
-                (
-                    await self.post("audio_edit", edit_task="lyrics", original="old")
-                ).status,
-                400,
+            await self.fail_body(
+                await self.post("audio_edit", edit_task="lyrics", original="old")
             )
             response = await self.post(
                 "audio_edit", edit_task="lyrics", original="春天", replacement="夏天"
             )
-        self.assertEqual(response.status, 201)
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertIn('Change "春天" to "夏天"', job["prompt"])
         self.assertEqual(
-            await (await self.client.get("/api/jobs?kind=cover")).json(), []
+            (await self.ok_data(await self.client.get("/api/jobs?kind=cover")))["list"], []
         )
         runner = Path(self.temp.name) / "edit.py"
         marker = Path(self.temp.name) / "editing"

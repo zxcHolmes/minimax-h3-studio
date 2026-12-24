@@ -31,8 +31,7 @@ class PictureModelTests(APIAppTestCase):
                 response = await self.client.post(
                     "/api/jobs", data=picture_form(model, count)
                 )
-                self.assertEqual(response.status, 201, await response.text())
-                job = await response.json()
+                job = await self.ok_data(response)
                 self.assertEqual(job["mode"], "i2i" if count else "t2i")
                 self.assertEqual(job["image_model"], model)
                 self.assertEqual(job["models"]["steps"], steps)
@@ -56,7 +55,7 @@ class PictureModelTests(APIAppTestCase):
             picture_form("flux-klein-4b", aspect_ratio="image"),
         ]:
             response = await self.client.post("/api/jobs", data=form)
-            self.assertEqual(response.status, 400, await response.text())
+            await self.fail_body(response)
         self.assertEqual(self.store.count(), 0)
         self.assertEqual(list(self.settings.uploads.iterdir()), [])
         self.assertTrue(self.worker.queue.empty())
@@ -64,12 +63,11 @@ class PictureModelTests(APIAppTestCase):
     async def test_ming_presets_generation_and_oriented_edit(self):
         model = "ming-image-02-design"
         response = await self.client.get("/api/presets")
-        choice = next(p for p in (await response.json())["image"]["choices"] if p["id"] == model)
+        choice = next(p for p in (await self.ok_data(response))["image"]["choices"] if p["id"] == model)
         self.assertEqual((choice["max_refs"], choice["edit_follows_input"]), (8, True))
         self.assertEqual((choice["models"]["sampler"], choice["edit_sampler"]), ("euler", "lcm"))
         response = await self.client.post("/api/jobs", data=picture_form(model, aspect_ratio="9:16"))
-        self.assertEqual(response.status, 201, await response.text())
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual((job["mode"], job["width"], job["height"]), ("t2i", *choice["sizes"]["9:16"]))
         self.assertEqual((job["models"]["sampler"], job["models"]["steps"]), ("euler", 12))
 
@@ -80,8 +78,7 @@ class PictureModelTests(APIAppTestCase):
         form = picture_form(model, 7)
         form.add_field("image", jpeg.getvalue(), filename="rotated.jpg", content_type="image/jpeg")
         response = await self.client.post("/api/jobs", data=form)
-        self.assertEqual(response.status, 201, await response.text())
-        job = await response.json()
+        job = await self.ok_data(response)
         self.assertEqual((job["mode"], len(job["refs"])), ("i2i", 8))
         self.assertEqual((job["width"], job["height"]), tuple(choice["sizes"]["3:4"]))
         self.assertEqual((job["models"]["sampler"], job["models"]["steps"]), ("lcm", 12))
@@ -103,11 +100,11 @@ class PictureModelTests(APIAppTestCase):
             response = await self.client.get(
                 "/api/jobs", params={"kind": "image", "image_model": model, "limit": 1}
             )
-            self.assertEqual(response.status, 200)
+            data = await self.ok_data(response)
             self.assertEqual(response.headers["X-Total-Count"], str(count))
             self.assertTrue(
-                all(j["image_model"] == model for j in await response.json())
+                all(j["image_model"] == model for j in data["list"])
             )
         for query in ["kind=image&image_model=missing", "kind=video&image_model=moss"]:
             response = await self.client.get("/api/jobs?" + query)
-            self.assertEqual(response.status, 400)
+            await self.fail_body(response)

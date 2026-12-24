@@ -1,6 +1,7 @@
 """Frontend endpoints."""
 
 from aiohttp import web
+from .common import respond_error
 
 
 async def index(request):
@@ -20,7 +21,10 @@ async def frontend(request):
     """Built frontend files, falling back to index.html for client-side routes."""
     settings = request.app["settings"]
     path = request.match_info["path"]
-    if path.split("/", 1)[0] in {"api", "files"}:
+    first = path.split("/", 1)[0]
+    if first == "api":
+        return respond_error("not found")
+    if first == "files":
         raise web.HTTPNotFound()
     if path:
         target = (settings.web_dist / path).resolve()

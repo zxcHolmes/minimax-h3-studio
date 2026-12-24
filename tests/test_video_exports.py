@@ -31,7 +31,7 @@ class VideoExportTests(APIAppTestCase):
         route = f"/api/jobs/{job['id']}/export"
 
         response = await self.client.post(route, data={"fps": "random"})
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         for fields, target_rate in (({}, 30), ({"fps": "source"}, 24)):
             with self.subTest(fps=target_rate):
                 response = await self.client.post(route, data=fields)
@@ -63,10 +63,10 @@ class VideoExportTests(APIAppTestCase):
         job = self.store.create(mode="t2v", width=960, height=544, prompt="Queued")
         route = f"/api/jobs/{job['id']}/export"
         response = await self.client.post(route)
-        self.assertEqual(response.status, 400)
+        await self.fail_body(response)
         self.store.update(job["id"], status="done", video="missing.mp4")
         response = await self.client.post(route)
-        self.assertEqual(response.status, 404)
+        await self.fail_body(response)
 
 
 class SaveVideoFallbackTests(unittest.TestCase):

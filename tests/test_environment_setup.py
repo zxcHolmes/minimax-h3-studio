@@ -32,9 +32,9 @@ class EnvironmentSetupTest(APIAppTestCase):
 
     async def test_storage_shows_the_database_directory_and_blocks_inference_without_comfyui(self):
         self.assertEqual((await self.client.get("/environment")).status, 200)
-        health = await (await self.client.get("/api/health")).json()
+        health = await self.ok_data(await self.client.get("/api/health"))
         self.assertTrue(health["setup_required"])
-        status = await (await self.client.get("/api/environment")).json()
+        status = await self.ok_data(await self.client.get("/api/environment"))
         storage = {row["id"]: row for row in status["storage"]}
         self.assertIn("ComfyUI", status["issue"])
         self.assertEqual(storage["data"]["path"], str(self.root / "data"))
@@ -44,8 +44,8 @@ class EnvironmentSetupTest(APIAppTestCase):
         self.assertFalse((self.root / "data/jobs.db").exists())
         self.assertNotIn("checks", status)
         response = await self.client.post("/api/jobs", data={"prompt": "Moon over water"})
-        self.assertEqual(response.status, 503)
-        self.assertEqual((await response.json())["environment_url"], "/environment")
+        body = await self.fail_body(response)
+        self.assertEqual(body["data"]["environment_url"], "/environment")
         self.assertEqual(self.store.queued_ids(), [])
 
     async def test_invalid_data_mount_still_reports_its_configured_path(self):
@@ -53,7 +53,7 @@ class EnvironmentSetupTest(APIAppTestCase):
         mount.write_text("This mount is a file.")
         settings = replace(self.settings, data=mount, sqlite_dir=None)
         async with TestClient(TestServer(self.app(settings))) as client:
-            status = await (await client.get("/api/environment")).json()
+            status = await self.ok_data(await client.get("/api/environment"))
             self.assertTrue(status["setup_required"])
             self.assertIn("SQLite directory", status["issue"])
             storage = {row["id"]: row for row in status["storage"]}
