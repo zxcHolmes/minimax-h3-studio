@@ -40,17 +40,62 @@ All JSON API endpoints (on both `proxy/server` and MiniMax-H3 Studio's Python AP
 - **Cascade deletion** (`DELETE /api/jobs/{id}`): deletes all bound R2 objects (both input files and generated outputs) before removing the SQLite records.
 - **Automatic expiration cleanup**: a background goroutine runs once per day (`PROXY_CLEANUP_INTERVAL`, default `24h`) to delete finished jobs (`done`, `failed`, `canceled`) and their bound R2 objects once `PROXY_JOB_RETENTION` (default `24h`) has elapsed after completion.
 
-## Build & Docker
+## Running
 
-Local binaries:
+All commands below assume your working directory is `proxy/`. Both the server and CLI automatically load `.env` from the current directory (or the path set in `PROXY_ENV_FILE`).
+
+### 1. Prepare Configuration
+
+```bash
+cd proxy
+cp .env.example .env
+# Edit .env with your PROXY_API_KEY, R2_* settings, STUDIO_URL, and PROXY_SERVER_URL
+```
+
+### 2. Run Locally with `go run`
+
+Always pass the **package directory** (`./server`, `./cmd`) rather than a single file like `cmd/main.go`, because each package spans multiple `.go` files.
+
+Start the public queue server:
+
+```bash
+cd proxy
+go run ./server
+```
+
+Start the local GPU worker CLI (loads `STUDIO_URL`, `PROXY_SERVER_URL`, `PROXY_API_KEY`, etc. from `.env`):
+
+```bash
+cd proxy
+go run ./cmd
+```
+
+Or pass flags explicitly to override `.env` / environment variables:
+
+```bash
+cd proxy
+go run ./cmd \
+  --studio-url http://127.0.0.1:8190 \
+  --server-url http://127.0.0.1:8090 \
+  --api-key "my-secret-key"
+```
+
+If Studio password auth is enabled, also pass `--studio-password` (or set `STUDIO_PASSWORD`).
+
+### 3. Build & Run Local Binaries
 
 ```bash
 cd proxy
 go build -o bin/proxy-server ./server
 go build -o bin/proxy-cli ./cmd
+
+./bin/proxy-server
+./bin/proxy-cli
 ```
 
-Docker image for the public server (run from `proxy/`):
+### 4. Run the Public Server with Docker
+
+Build and run from `proxy/`:
 
 ```bash
 cd proxy
@@ -63,6 +108,16 @@ docker run -d --name minimax-h3-proxy-server \
   -e PROXY_API_KEY="my-secret-key" \
   -e PROXY_DB_PATH="/data/proxy.db" \
   minimax-h3-proxy-server
+```
+
+### 5. Verify
+
+```bash
+# Unauthenticated liveness probe (returns OK)
+curl http://127.0.0.1:8090/health
+
+# Authenticated status including connected worker status
+curl -H "Authorization: Bearer my-secret-key" http://127.0.0.1:8090/api/health
 ```
 
 ## Configuration

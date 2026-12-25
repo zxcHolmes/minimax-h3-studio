@@ -37,4 +37,5 @@ test
 .model-download.env*
 
 /.studio/
+cog
 local

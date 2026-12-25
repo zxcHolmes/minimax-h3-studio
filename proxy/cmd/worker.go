@@ -389,7 +389,6 @@ func (w *Worker) uploadAndRewriteOutputs(ctx context.Context, proxyJobID string,
 		if err != nil {
 			return "", fmt.Errorf("download %s from Studio: %w", studioURL, err)
 		}
-		defer rc.Close()
 
 		trimmed := strings.TrimPrefix(studioURL, "/files/")
 		category := path.Dir(trimmed)
@@ -398,9 +397,66 @@ func (w *Worker) uploadAndRewriteOutputs(ctx context.Context, proxyJobID string,
 		}
 		filename := path.Base(trimmed)
 
-		resp, err := w.proxy.UploadFile(ctx, proxyJobID, category, filename, ct, rc)
+		// Spill downloaded output to a local temp file so we can transcode huge WAVs -> MP3
+		// and retry transient 502/503/504 upload errors without re-running Studio GPU inference.
+		tmpFile, err := os.CreateTemp("", "h3-proxy-out-*"+path.Ext(filename))
 		if err != nil {
-			return "", fmt.Errorf("upload %s to proxy server: %w", studioURL, err)
+			_ = rc.Close()
+			return "", fmt.Errorf("create temp file for %s: %w", studioURL, err)
+		}
+		tmpPath := tmpFile.Name()
+		origSize, copyErr := io.Copy(tmpFile, rc)
+		_ = rc.Close()
+		_ = tmpFile.Close()
+		if copyErr != nil {
+			_ = os.Remove(tmpPath)
+			return "", fmt.Errorf("buffer %s from Studio: %w", studioURL, copyErr)
+		}
+		defer os.Remove(tmpPath)
+
+		uploadLocalPath := tmpPath
+		if strings.HasSuffix(strings.ToLower(filename), ".wav") {
+			if mp3Path, tErr := transcodeWavToMP3(ctx, tmpPath); tErr != nil {
+				w.logger.Printf("job %s: warning: wav->mp3 transcode skipped for %s (%v); uploading original wav", proxyJobID, filename, tErr)
+			} else {
+				defer os.Remove(mp3Path)
+				if mp3Info, sErr := os.Stat(mp3Path); sErr == nil {
+					w.logger.Printf("job %s: transcoded %s (%d bytes) -> mp3 (%d bytes)", proxyJobID, filename, origSize, mp3Info.Size())
+				}
+				uploadLocalPath = mp3Path
+				filename = strings.TrimSuffix(filename, path.Ext(filename)) + ".mp3"
+				ct = "audio/mpeg"
+			}
+		}
+
+		const maxAttempts = 3
+		var (
+			resp      *protocol.UploadResponse
+			uploadErr error
+		)
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			f, openErr := os.Open(uploadLocalPath)
+			if openErr != nil {
+				return "", fmt.Errorf("open output file %s: %w", uploadLocalPath, openErr)
+			}
+			resp, uploadErr = w.proxy.UploadFile(ctx, proxyJobID, category, filename, ct, f)
+			_ = f.Close()
+			if uploadErr == nil {
+				break
+			}
+			if attempt < maxAttempts && isRetryableUploadError(uploadErr) {
+				backoff := time.Duration(attempt*2) * time.Second
+				w.logger.Printf("job %s: upload %s attempt %d/%d failed (%v); retrying in %s",
+					proxyJobID, filename, attempt, maxAttempts, uploadErr, backoff)
+				if !sleepCtx(ctx, backoff) {
+					return "", ctx.Err()
+				}
+				continue
+			}
+			break
+		}
+		if uploadErr != nil {
+			return "", fmt.Errorf("upload %s to proxy server: %w", studioURL, uploadErr)
 		}
 		w.logger.Printf("job %s: uploaded %s -> %s (%d bytes)", proxyJobID, studioURL, resp.URL, resp.Size)
 		uploadedMap[studioURL] = resp.URL

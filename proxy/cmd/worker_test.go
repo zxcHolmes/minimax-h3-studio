@@ -240,3 +240,182 @@ func TestWorkerEndToEndWithMockStudioAndProxy(t *testing.T) {
 		t.Fatalf("Studio-local image_url should have been stripped from StudioView")
 	}
 }
+
+func TestWorkerWavToMP3AndRetryOn504(t *testing.T) {
+	const apiKey = "retry-test-key"
+
+	// Build a minimal valid 0.1s 16-bit mono 44.1kHz WAV in memory.
+	wavBytes := makeSilentWav(44100, 4410)
+
+	var (
+		mu             sync.Mutex
+		uploadAttempts int
+		uploadedName   string
+		uploadedSize   int
+		completedReq   *protocol.CompleteRequest
+	)
+
+	writeOK := func(w http.ResponseWriter, data any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
+	}
+
+	studioSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/health":
+			writeOK(w, map[string]any{"state": "ready"})
+		case r.URL.Path == "/api/presets":
+			writeOK(w, map[string]any{})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/jobs":
+			writeOK(w, map[string]any{"id": "st-wav-1", "status": "queued"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs/st-wav-1":
+			writeOK(w, map[string]any{
+				"id":        "st-wav-1",
+				"status":    "done",
+				"stage":     "done",
+				"progress":  1.0,
+				"audio_url": "/files/music/st-wav-1.wav",
+			})
+		case r.URL.Path == "/files/music/st-wav-1.wav":
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wavBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer studioSrv.Close()
+
+	claimed := false
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/worker/register":
+			writeOK(w, nil)
+		case r.URL.Path == "/api/worker/claim":
+			mu.Lock()
+			c := claimed
+			claimed = true
+			mu.Unlock()
+			if c {
+				writeOK(w, nil)
+				return
+			}
+			writeOK(w, protocol.ClaimedJob{ID: "proxy-wav-1", Endpoint: "/api/jobs", Kind: "cover"})
+		case r.URL.Path == "/api/worker/jobs/proxy-wav-1/heartbeat":
+			writeOK(w, protocol.HeartbeatResponse{OK: true})
+		case r.URL.Path == "/api/upload":
+			mu.Lock()
+			uploadAttempts++
+			att := uploadAttempts
+			mu.Unlock()
+			if att == 1 {
+				// Simulate first-attempt Cloudflare 504 gateway timeout
+				http.Error(w, "error code: 504", http.StatusGatewayTimeout)
+				return
+			}
+			_ = r.ParseMultipartForm(16 << 20)
+			f, hdr, err := r.FormFile("file")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(f)
+			_ = f.Close()
+			mu.Lock()
+			uploadedName = hdr.Filename
+			uploadedSize = len(data)
+			mu.Unlock()
+			writeOK(w, protocol.UploadResponse{
+				ID:       "out-mp3",
+				JobID:    "proxy-wav-1",
+				Filename: hdr.Filename,
+				Size:     int64(len(data)),
+				URL:      "https://cdn.example.com/studio-proxy/jobs/proxy-wav-1/outputs/" + hdr.Filename,
+			})
+		case r.URL.Path == "/api/worker/jobs/proxy-wav-1/complete":
+			var req protocol.CompleteRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			completedReq = &req
+			mu.Unlock()
+			writeOK(w, nil)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer proxySrv.Close()
+
+	cfg := Config{
+		StudioURL:          studioSrv.URL,
+		ServerURL:          proxySrv.URL,
+		APIKey:             apiKey,
+		WorkerID:           "test-worker",
+		PollInterval:       20 * time.Millisecond,
+		StudioPollInterval: 20 * time.Millisecond,
+		HeartbeatInterval:  50 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	w := NewWorker(cfg, log.New(io.Discard, "", 0))
+	go func() { _ = w.Run(ctx) }()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := completedReq != nil
+		mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if completedReq == nil || completedReq.Status != protocol.StatusDone {
+		t.Fatalf("expected job to succeed after 504 retry, got %+v", completedReq)
+	}
+	if uploadAttempts != 2 {
+		t.Fatalf("expected 2 upload attempts (1x504 + 1x200), got %d", uploadAttempts)
+	}
+	if uploadedName != "st-wav-1.mp3" {
+		t.Fatalf("expected wav transcoded to st-wav-1.mp3, got %q", uploadedName)
+	}
+	if uploadedSize == 0 || uploadedSize >= len(wavBytes) {
+		t.Fatalf("expected compressed mp3 smaller than wav (%d bytes), got %d", len(wavBytes), uploadedSize)
+	}
+}
+
+func makeSilentWav(sampleRate, numSamples int) []byte {
+	dataSize := numSamples * 2
+	buf := make([]byte, 44+dataSize)
+	copy(buf[0:4], "RIFF")
+	putLE32(buf[4:8], uint32(36+dataSize))
+	copy(buf[8:12], "WAVE")
+	copy(buf[12:16], "fmt ")
+	putLE32(buf[16:20], 16)
+	putLE16(buf[20:22], 1)
+	putLE16(buf[22:24], 1)
+	putLE32(buf[24:28], uint32(sampleRate))
+	putLE32(buf[28:32], uint32(sampleRate*2))
+	putLE16(buf[32:34], 2)
+	putLE16(buf[34:36], 16)
+	copy(buf[36:40], "data")
+	putLE32(buf[40:44], uint32(dataSize))
+	return buf
+}
+
+func putLE16(b []byte, v uint16) {
+	b[0] = byte(v)
+	b[1] = byte(v >> 8)
+}
+
+func putLE32(b []byte, v uint32) {
+	b[0] = byte(v)
+	b[1] = byte(v >> 8)
+	b[2] = byte(v >> 16)
+	b[3] = byte(v >> 24)
+}
